@@ -113,3 +113,18 @@ test("authored release navigation suppresses only the redundant canonical link",
  assert.ok(draft({...base,body:"plain text"}).raw.includes("[GitHub release]("+url+")"));
  assert.ok(draft({...base,body:'<a href="'+url+'-other">Other</a>'}).raw.includes("[GitHub release]("+url+")"));
 });
+
+
+test("discover authored reply by tag under configured content root",()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const root=fs.mkdtempSync(path.join(process.cwd(),"forum-fixture-"));
+ try {
+   fs.mkdirSync(path.join(root,"replies"));
+   fs.writeFileSync(path.join(root,"replies","2.0.0.md"),"Authored");
+   const {announcementBody}=require("./announcement.cjs");
+   const config={content:path.basename(root)};
+   assert.equal(announcementBody(config,"2.0.0"),"Authored");
+   assert.equal(announcementBody(config,"3.0.0"),undefined);
+   assert.throws(()=>announcementBody(config,"../outside"),/Invalid announcement file path/);
+ } finally { fs.rmSync(root,{recursive:true,force:true}); }
+});

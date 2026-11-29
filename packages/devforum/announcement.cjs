@@ -153,12 +153,15 @@ async function publishedRelease(repository, tag, { token, request = fetch } = {}
 // An explicit, project-owned Markdown override is editable without changing release metadata.
 function announcementBody(config, tag) {
   const files = config.announcementFiles;
-  if (!files || !Object.hasOwn(files, tag)) return undefined;
-  const file = files[tag];
+  const explicit = files && Object.hasOwn(files, tag);
+  if (!explicit && config.content === undefined) return undefined;
+  const file = explicit ? files[tag] : config.content + "/replies/" + tag + ".md";
   check(typeof file === "string" && file.endsWith(".md") &&
     file.split("/").every(part => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(part)), "Invalid announcement file path");
   const root = fs.realpathSync(process.cwd());
-  const resolved = fs.realpathSync(path.resolve(root, file));
+  const candidate = path.resolve(root, file);
+  if (!explicit && !fs.existsSync(candidate)) return undefined;
+  const resolved = fs.realpathSync(candidate);
   check(resolved.startsWith(root + path.sep) && fs.statSync(resolved).isFile(), "Announcement file must be inside the project");
   return fs.readFileSync(resolved, "utf8");
 }
