@@ -11,3 +11,7 @@ node /path/to/ci-packages/packages/roblox/model.cjs "$(git rev-parse HEAD)" sour
 Use `packages/roblox/model` with `commit`, `source`, `output`, and `name` in a workflow. For historical releases, fetch the corresponding Git history first. For ZIP source distributions, use native `git archive`; no wrapper package is required. For full Roblox projects or more complex instance trees use established tools such as Rojo.
 
 Tests validate the binary chunk structure, deterministic encoding and historical Git reads. They do not launch Roblox Studio.
+
+## Update an existing model
+
+Use `packages/roblox/publish` with `file`, `asset-id`, `expected-name`, and optionally `receipt`. The default is an offline rehearsal. For live updates set `confirm: 'true'`, supply `ROBLOX_ASSET_API_KEY` (asset:read and asset:write), and pass `CI_DEFAULT_BRANCH` in a protected default-branch push or manual workflow. The action checks the existing asset's ID, Model type, display name and revision, PATCHes content only, records the operation immediately, polls it, and verifies the new version. It never creates an asset or retries a PATCH. Keep receipts for recovery, serialize writes per asset, and inspect uncertain operations before retrying. Moderation status is reported separately; a verified version does not guarantee moderation approval or Studio package auto-update. Native RBXM upload compatibility must be verified with a real asset. See https://create.roblox.com/docs/cloud/guides/usage-assets.
