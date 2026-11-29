@@ -1,0 +1,31 @@
+name: Update Roblox model asset
+description: Validate a model or publish a new revision of an existing Roblox asset
+inputs:
+  file:
+    description: Binary RBXM file
+    required: true
+  asset-id:
+    description: Existing asset ID
+    required: true
+  expected-name:
+    description: Exact current asset display name
+    required: true
+  receipt:
+    description: Operation receipt path
+    default: build/roblox/receipt.json
+  confirm:
+    description: Explicit permission for live update
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        FILE: ${{ inputs.file }}
+        ASSET_ID: ${{ inputs.asset-id }}
+        EXPECTED_NAME: ${{ inputs.expected-name }}
+        RECEIPT: ${{ inputs.receipt }}
+        CONFIRM: ${{ inputs.confirm }}
+      run: |
+        case "$CONFIRM" in true) mode=publish;; false) mode=rehearse;; *) exit 2;; esac
+        node "$GITHUB_ACTION_PATH/../publish.cjs" "$FILE" "$ASSET_ID" "$EXPECTED_NAME" "$RECEIPT" "$mode"
