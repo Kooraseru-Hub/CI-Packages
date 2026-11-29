@@ -58,6 +58,7 @@ async function create(repository, tag, config, {env=process.env,request=fetch,re
     env.CI_DEFAULT_BRANCH && env.GITHUB_REF === "refs/heads/" + env.CI_DEFAULT_BRANCH,
     "Native draft creation requires a trusted default-branch event");
   const plan = await prepare(repository,tag,config,{token:env.GH_TOKEN,request});
+  if (plan.expectedPost) return {status:"published",draftKey:"topic_"+plan.topicId,postId:plan.expectedPost.id};
   return saveDraft(plan,{key:env.DEVFORUM_UPLOAD_KEY,client:env.DEVFORUM_UPLOAD_CLIENT,request,render});
 }
 module.exports = {saveDraft,create};
