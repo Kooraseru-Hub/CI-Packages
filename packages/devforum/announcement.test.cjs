@@ -101,3 +101,15 @@ test("editable project announcement overrides notes without changing release ide
  assert.equal(announcementBody({announcementFiles:{}},"2.1.0"),undefined);
  assert.throws(()=>announcementBody({announcementFiles:{"2.1.0":"../outside.md"}},"2.1.0"),/Invalid announcement file path/);
 });
+
+
+test("authored release navigation suppresses only the redundant canonical link",()=>{
+ const url="https://github.com/owner/repo/releases/tag/2.1.0";
+ const body='<div><a href="'+url+'"><img alt="GitHub release" src="upload://abc.png"></a></div>';
+ const p=draft({...base,body});
+ assert.equal(p.raw.split(url).length,2);
+ assert.ok(p.raw.startsWith(body));
+ assert.ok(!p.raw.includes("[GitHub release]("));
+ assert.ok(draft({...base,body:"plain text"}).raw.includes("[GitHub release]("+url+")"));
+ assert.ok(draft({...base,body:'<a href="'+url+'-other">Other</a>'}).raw.includes("[GitHub release]("+url+")"));
+});
