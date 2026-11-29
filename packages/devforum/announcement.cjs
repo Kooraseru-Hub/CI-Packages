@@ -41,7 +41,10 @@ function draft({ repository, release, commit, topicId, firstPostId, authorId, ex
   const key = identity(repository, topicId, tag);
   const url = releaseURL(repository, tag);
   check(typeof body === "string" && body.trim() && body.length <= 30000 && !body.includes("<!-- ci-release:"), "Invalid announcement Markdown");
-  const raw = body.trimEnd() + "\n\n[GitHub release](" + url + ")\n\n" + marker(key) + "\n";
+  // Preserve explicitly authored release navigation (including linked image badges).
+  const hasReleaseLink = [...body.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>/gi)]
+    .some(match => (match[1] ?? match[2]) === url) || body.includes("](" + url + ")");
+  const raw = body.trimEnd() + (hasReleaseLink ? "" : "\n\n[GitHub release](" + url + ")") + "\n\n" + marker(key) + "\n";
   const plan = { version:1, kind:"release", repository, topicId, firstPostId, authorId, tag,
     releaseId:release.id, commit, releaseNotesDigest:digest(release.body), key, raw, expectedPost:null };
   if (existing) {
