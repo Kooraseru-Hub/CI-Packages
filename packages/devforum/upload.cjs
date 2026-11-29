@@ -25,7 +25,7 @@ async function upload(bytes, name, {key, client, confirm = false, request = fetc
   if (!confirm) return { digest, rehearsal: true };
   if (!key || !client || /[\r\n]/.test(key + client)) throw new Error("Missing DevForum credentials");
   const body = new FormData();
-  body.set("type", "composer");
+  body.set("upload_type", "composer");
   body.set("synchronous", "true");
   body.set("file", new Blob([bytes], {type:"image/png"}), name);
   const res = await request(ORIGIN + "/uploads.json", {
