@@ -130,3 +130,21 @@ test("anonymous topic inspection requires no credentials and cannot perform a wr
   assert.ok(t.calls.every(c=>c.options.method===undefined||c.options.method==="GET"));
   assert.ok(t.calls.every(c=>c.options.headers["User-Api-Key"]===undefined));
 });
+
+test("preflight marks rejected existing storage unavailable without fetching it; final verification stays strict",async()=>{
+  const t=transport();
+  const request=async(url,options)=>{
+    const res=await t.request(url,options);
+    if(url.endsWith("/posts/7.json")){
+      const post=await res.json();
+      post.cooked='<img alt="Image" src="https://devforum.roblox.com/secure-uploads/example.png">';
+      return Response.json(post);
+    }
+    return res;
+  };
+  const p=createPublisher(config,"secret","client",request,async()=>{});
+  assert.deepEqual(await p.inspect(),{digest:digest(raw),validUploads:{[ref]:false}});
+  assert.deepEqual(await p.prepare(),{digest:digest(raw),validUploads:{[ref]:false}});
+  await assert.rejects(p.publish(raw,digest(raw)),/failed anonymous verification: Unexpected cooked image storage URL/);
+  assert.ok(!t.calls.some(c=>c.url.includes("/secure-uploads/")));
+});

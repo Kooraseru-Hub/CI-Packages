@@ -17,7 +17,7 @@ function receiptStore(repository, config, token, request = fetch) {
   const {receiptBranch,receiptDirectory} = config.delivery || {};
   check(/^[\w.-]+\/[\w.-]+$/.test(repository) &&
     typeof receiptBranch === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(receiptBranch) &&
-    typeof receiptDirectory === "string" && receiptDirectory.split("/").every(s=>/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(s)) &&
+    typeof receiptDirectory === "string" && receiptDirectory.split("/").every((s,i)=>i===0 && s===".ci-state" || /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(s)) &&
     token, "Invalid durable receipt location or missing GitHub token");
   const headers={Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",Authorization:"Bearer "+token};
   const route=key=>"/repos/"+repository+"/contents/"+receiptDirectory+"/"+key+".json";
