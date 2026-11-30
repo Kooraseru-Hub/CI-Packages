@@ -43,3 +43,14 @@ test("restores centered ShieldCN buttons and one integrated review section",()=>
  assert.doesNotMatch(out,/<script>|fixture/);
  assert.equal((out.match(/<h1 /g)||[]).length,1);
 });
+
+test("loads restored configurable presentation and original templates",()=>{
+ const {loadPresentation,fill}=require("./presentation.cjs");
+ const style=loadPresentation();
+ assert.equal(style.palette.success,"6DBE93");
+ assert.equal(style.header.status_background,"24292F");
+ assert.equal(style.buttons.artifacts.logo,"githubactions");
+ assert.match(style.templates["execution/root.md"],/\{\{stage_title\}\}/);
+ assert.equal(fill("{{value}}",{value:"{{literal}}"}),"{{literal}}");
+ assert.throws(()=>fill("{{missing}}",{}),/Unknown/);
+});
