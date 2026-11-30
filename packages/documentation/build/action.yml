@@ -21,7 +21,7 @@ inputs:
     default: ''
   renderer-ref:
     description: Immutable Documentation repository commit SHA
-    default: '10098c0d80396a92945d3ad88b52391c683500d8'
+    default: '11e8a47bd061555d33b8140d74e801a2e549bae7'
 runs:
   using: composite
   steps:

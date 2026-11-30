@@ -88,10 +88,15 @@ async function imageAvailable(url, request = fetch) {
   return bytes.subarray(0, 8).equals(PNG);
 }
 
-async function availableUploads(post, request = fetch, checked = new Map()) {
+async function availableUploads(post, request = fetch, checked = new Map(), { preflight = false } = {}) {
   const images = cookedImages(post.raw, post.cooked);
   const entries = await Promise.all([...images].map(async ([ref, urls]) => {
     const results = await Promise.all(urls.map(async url => {
+      if (preflight) {
+        // Existing posts can contain expired or non-public storage references.
+        // Never fetch a rejected URL: force fresh uploads during preparation.
+        try { publicImageURL(url); } catch { return false; }
+      }
       if (!checked.has(url)) checked.set(url, imageAvailable(url, request));
       const ok = await checked.get(url);
       if (!ok) checked.delete(url); // allow a delayed public-storage transition on the next poll
@@ -202,14 +207,14 @@ function createPublisher(config, key, client, request = fetch, wait = sleep) {
     async inspect() {
       await publicTopic();
       const post = await publicPost();
-      return { digest: digest(post.raw), validUploads: await availableUploads(post, request) };
+      return { digest: digest(post.raw), validUploads: await availableUploads(post, request, new Map(), { preflight: true }) };
     },
 
     async prepare() {
       await publicTopic();
       const [authPost, anonymous] = await Promise.all([authenticatedPost(), publicPost()]);
       requireThat(sameRaw(authPost.raw, anonymous.raw), "Public and authenticated post contents differ");
-      return { digest: digest(authPost.raw), validUploads: await availableUploads(anonymous, request) };
+      return { digest: digest(authPost.raw), validUploads: await availableUploads(anonymous, request, new Map(), { preflight: true }) };
     },
 
     async recover(snapshot) {
