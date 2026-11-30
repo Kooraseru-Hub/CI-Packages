@@ -19,3 +19,7 @@ Use `packages/roblox/publish` with `file`, `asset-id`, `expected-name`, and opti
 ### Experience reconciliation
 
 `experience.cjs` accepts an already-adopted `universeId` and root `placeId`, an explicit `visibility: public`, and optional desired name and description. It validates both resource identities, updates only changed metadata, and checks visibility after a single activation request, even if the response is ambiguous. It never creates a universe or place, never publishes benchmark place contents, and never uses cookie credentials. Rehearsal does not access Roblox. Public activation requires Roblox eligibility, experience maturity settings, and appropriate Open Cloud permissions.
+
+### First-time model provisioning
+
+`create.cjs` accepts a built model, authored publishing configuration, and logical resource name. Explicit `ROBLOX_CREATOR_TYPE` (`user` or `group`) and `ROBLOX_CREATOR_ID` identify ownership; use organization variables. The trusted create mode requires the existing Open Cloud key and job-scoped `GH_TOKEN` with contents write. It reserves `main:/state/roblox/assets/<name>.json` before a single create call, records the operation and persists the returned ID before readback. Existing or moderated models are never replaced. A lost response without an operation ID requires explicit reconciliation. It does not list the model in the Creator Store or authorize fees. The generated branch must already exist; consumer workflow integration is separate.
