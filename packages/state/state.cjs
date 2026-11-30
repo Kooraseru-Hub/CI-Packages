@@ -3,7 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {execFileSync} = require("node:child_process");
 
-const prefix = ".ci-state";
+const prefix = "state";
+const legacyPrefix = ".ci-state";
 const validPart = part => /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(part) && ![".", "..", ".git"].includes(part.toLowerCase());
 function safePath(name) {
   if (typeof name !== "string" || !name.split("/").every(validPart)) throw Error("Invalid state path");
@@ -15,8 +16,11 @@ function git(cwd, args, binary = false) {
 function snapshot({cwd = process.cwd(), ref, output}) {
   if (!/^[a-f0-9]{40}$/.test(ref)) throw Error("State snapshot requires an immutable commit");
   if (fs.existsSync(output)) throw Error("State snapshot output already exists");
-  const entries = git(cwd, ["ls-tree","-r","-z",ref,"--",prefix]).split("\0").filter(Boolean).map(line => {
-    const match = /^(100644|100755) blob ([a-f0-9]{40})\t\.ci-state\/(.+)$/.exec(line);
+  const current = git(cwd, ["ls-tree","-r","-z",ref,"--",prefix]);
+  const legacy = git(cwd, ["ls-tree","-r","-z",ref,"--",legacyPrefix]);
+  if (current && legacy) throw Error("Conflicting state roots; reconcile explicitly");
+  const entries = (current || legacy).split("\0").filter(Boolean).map(line => {
+    const match = /^(100644|100755) blob ([a-f0-9]{40})\t(?:state|\.ci-state)\/(.+)$/.exec(line);
     if (!match) throw Error("Unsafe state entry");
     return {sha: match[2], name: safePath(match[3])};
   });

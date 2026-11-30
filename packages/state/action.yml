@@ -10,7 +10,7 @@ inputs:
     description: Generated branch holding state
   output:
     required: false
-    default: build/ci-state
+    default: build/state
     description: Snapshot output directory
 runs:
   using: composite

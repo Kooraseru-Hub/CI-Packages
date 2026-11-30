@@ -8,7 +8,9 @@ function desired(config){
   const {socialLinks={},...metadata}=config.metadata||{};
   if(Object.keys(metadata).some(k=>!fields.has(k)||k.endsWith("SocialLink"))||Object.keys(socialLinks).some(k=>!fields.has(k)||!k.endsWith("SocialLink")))throw Error("Unsupported metadata field");
   if(Object.keys(socialLinks).length>3)throw Error("At most three social links");
-  return {displayName:config.name,...metadata,...socialLinks};
+  const tryPlaceId=config.tryPlaceId;
+  if(tryPlaceId!==undefined && (typeof tryPlaceId!=="string" || !/^[1-9]\d{0,19}$/.test(tryPlaceId)))throw Error("Invalid custom experience place ID");
+  return {displayName:config.name,...metadata,...socialLinks,...(tryPlaceId===undefined?{}:{tryAssetSocialLink:{uri:tryPlaceId}})};
 }
 function equal(key,actual,wanted){
   if(key.endsWith("SocialLink"))return actual?.uri===wanted.uri && (wanted.title===undefined||actual?.title===wanted.title);

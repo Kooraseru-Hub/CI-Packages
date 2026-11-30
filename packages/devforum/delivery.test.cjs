@@ -87,6 +87,7 @@ test("wrong actor, stale approval, untrusted run and receipt conflict never crea
 
 test("receipt store supports the dedicated state namespace without accepting traversal",()=>{
  const make=receiptDirectory=>receiptStore("owner/repo",{delivery:{receiptBranch:"main",receiptDirectory}},"token");
+ assert.doesNotThrow(()=>make("state/devforum/releases"));
  assert.doesNotThrow(()=>make(".ci-state/devforum/releases"));
  for(const invalid of ["../receipts",".git/config","content/../receipts","content/.ci-state/receipts","/receipts"])assert.throws(()=>make(invalid),/Invalid durable receipt/);
 });
