@@ -4,7 +4,7 @@ const {render,collect}=require("./report.cjs");
 const ctx={repository:"example/project",runId:"123",attempt:"2",sha:"a".repeat(40)};
 test("reports failed, blocked and intentional skips separately with actionable links",()=>{
  const out=render({build:{result:"success"},deploy:{result:"failure"},next:{result:"skipped"},draft:{result:"skipped"}},{jobs:{deploy:{failure:"Review the declaration",links:[{label:"Dashboard",url:"https://example.com/dashboard"}]},next:{dependsOn:["deploy"]},draft:{skip:"Manual only"}}},{...ctx,jobs:[{id:9,name:"deploy",conclusion:"failure",steps:[{name:"Activate | <bad>",conclusion:"failure"}]}]});
- assert.match(out,/\*\*Failed\*\*/);
+ assert.match(out,/<strong>Failed<\/strong>/);
  assert.match(out,/Prerequisite did not complete: deploy/);
  assert.match(out,/Manual only/);
  assert.match(out,/Review the declaration/);
@@ -14,8 +14,8 @@ test("reports failed, blocked and intentional skips separately with actionable l
  assert.doesNotMatch(out,/<bad>/);
 });
 test("success and cancelled results cannot be confused; raw outputs never rendered",()=>{
- assert.match(render({a:{result:"success",outputs:{secret:"private"}}},{},ctx),/\*\*Completed\*\*/);
- assert.match(render({a:{result:"cancelled"}},{},ctx),/\*\*Cancelled\*\*/);
+ assert.match(render({a:{result:"success",outputs:{secret:"private"}}},{},ctx),/<strong>Completed<\/strong>/);
+ assert.match(render({a:{result:"cancelled"}},{},ctx),/<strong>Cancelled<\/strong>/);
  assert.doesNotMatch(render({a:{result:"success",outputs:{secret:"private"}}},{},ctx),/private/);
  assert.throws(()=>render({a:{result:"failure"}},{jobs:{a:{links:[{label:"bad",url:"javascript:alert(1)"}]}}},ctx),/HTTPS/);
 });
@@ -27,4 +27,19 @@ test("fetches attempt-scoped job metadata without redirects",async()=>{
   return Response.json({jobs:[{id:1}]});
  }});
  assert.deepEqual(jobs,[{id:1}]);
+});
+
+test("restores centered ShieldCN buttons and one integrated review section",()=>{
+ const report={version:1,blocking:0,diagnostics:[{source:"luau/naming",severity:"warning",file:"example.luau",line:3,message:"<script>bad</script>"},{source:"fixture",severity:"error",fixture:true}]};
+ const out=render({validate:{result:"success"}},{title:"CI Execution"},{...ctx,runnerOS:"Linux",artifactCount:2,quality:{"code-review-findings":{version:1,blocking:0,diagnostics:[]},"rules-audit-findings":report}});
+ assert.match(out,/<h1 align="center">CI Execution<\/h1>/);
+ assert.match(out,/shieldcn\.dev\/badge\//);
+ assert.match(out,/6DBE93/);
+ assert.match(out,/Open this run and its artifacts/);
+ assert.match(out,/## Review/);
+ assert.match(out,/<summary>Code review<\/summary>/);
+ assert.match(out,/<summary>Rules audit<\/summary>/);
+ assert.match(out,/luau\/naming/);
+ assert.doesNotMatch(out,/<script>|fixture/);
+ assert.equal((out.match(/<h1 /g)||[]).length,1);
 });
