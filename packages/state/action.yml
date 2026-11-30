@@ -1,0 +1,23 @@
+name: Load repository state
+description: Read an immutable snapshot of CI-managed state from a generated branch
+inputs:
+  repository:
+    required: true
+    description: Repository owning the state
+  branch:
+    required: false
+    default: main
+    description: Generated branch holding state
+  output:
+    required: false
+    default: build/ci-state
+    description: Snapshot output directory
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        STATE_REPOSITORY: ${{ inputs.repository }}
+        STATE_BRANCH: ${{ inputs.branch }}
+        STATE_OUTPUT: ${{ inputs.output }}
+      run: node "$GITHUB_ACTION_PATH/state.cjs" load "$STATE_REPOSITORY" "$STATE_BRANCH" "$STATE_OUTPUT"
