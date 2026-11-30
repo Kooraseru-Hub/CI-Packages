@@ -1,10 +1,10 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 const {reconcile}=require("./metadata.cjs");
-const config={assetId:"123",type:"Model",name:"Example",metadata:{description:"New",githubSocialLink:{uri:"https://github.com/example/repo"}}};
+const config={assetId:"123",type:"Model",name:"Example",metadata:{description:"New",socialLinks:{githubSocialLink:{uri:"https://github.com/example/repo"}}}};
 test("rehearsal never calls the network",async()=>assert.equal((await reconcile(config,{request:()=>{throw Error("network")}})).mode,"rehearse"));
 test("only changed fields are patched and read back",async()=>{
- let calls=0, state={assetId:123,assetType:"Model",displayName:"Example",description:"Old",githubSocialLink:config.metadata.githubSocialLink};
+ let calls=0, state={assetId:123,assetType:"Model",displayName:"Example",description:"Old",githubSocialLink:config.metadata.socialLinks.githubSocialLink};
  const request=async(url,opts)=>{
   calls++;
   if(opts.method==="PATCH"){

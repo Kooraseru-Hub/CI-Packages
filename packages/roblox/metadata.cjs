@@ -5,10 +5,10 @@ const {setTimeout:sleep}=require("node:timers/promises");
 const fields=new Set(["description","icon","previews","facebookSocialLink","twitterSocialLink","youtubeSocialLink","twitchSocialLink","discordSocialLink","githubSocialLink","robloxSocialLink","guildedSocialLink","devForumSocialLink"]);
 function desired(config){
   if(config.type!=="Model"||!/^[1-9]\d{0,19}$/.test(config.assetId||"")||!config.name)throw Error("Invalid model identity");
-  const metadata=config.metadata||{};
-  if(Object.keys(metadata).some(k=>!fields.has(k)))throw Error("Unsupported metadata field");
-  if(Object.keys(metadata).filter(k=>k.endsWith("SocialLink")).length>3)throw Error("At most three social links");
-  return {displayName:config.name,...metadata};
+  const {socialLinks={},...metadata}=config.metadata||{};
+  if(Object.keys(metadata).some(k=>!fields.has(k)||k.endsWith("SocialLink"))||Object.keys(socialLinks).some(k=>!fields.has(k)||!k.endsWith("SocialLink")))throw Error("Unsupported metadata field");
+  if(Object.keys(socialLinks).length>3)throw Error("At most three social links");
+  return {displayName:config.name,...metadata,...socialLinks};
 }
 function equal(key,actual,wanted){
   if(key.endsWith("SocialLink"))return actual?.uri===wanted.uri && (wanted.title===undefined||actual?.title===wanted.title);
