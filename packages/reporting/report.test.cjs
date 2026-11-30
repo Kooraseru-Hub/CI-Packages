@@ -54,3 +54,16 @@ test("loads restored configurable presentation and original templates",()=>{
  assert.equal(fill("{{value}}",{value:"{{literal}}"}),"{{literal}}");
  assert.throws(()=>fill("{{missing}}",{}),/Unknown/);
 });
+
+test("consumer can override a single layout without copying internal fragments",t=>{
+ const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
+ const {loadPresentation}=require("./presentation.cjs");
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"report-style-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(dir,"responses.toml"),'[palette]\nsuccess = "123456"\n');
+ fs.writeFileSync(path.join(dir,"execution.md"),"{{stage_title}}\n{{children}}");
+ const style=loadPresentation(dir);
+ assert.equal(style.palette.success,"123456");
+ assert.equal(style.palette.failure,"D95D66");
+ assert.equal(style.templates["execution/root.md"],"{{stage_title}}\n{{children}}");
+ assert.match(style.templates["shared/components/root.md"],/Components/);
+});

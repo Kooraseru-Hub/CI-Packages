@@ -24,7 +24,7 @@ function loadPresentation(dir=defaults){
  for(const [key,value] of Object.entries(base.buttons))style.buttons[key]={...value,...style.buttons[key]};
  for(const value of [...Object.values(style.palette),...Object.values(style.header),style.badges.logo_color,style.badges.text_color])if(!/^[a-f0-9]{6}$/i.test(value))throw Error("Invalid report palette");
  if(!["xs","sm","default","lg"].includes(style.badges.size))throw Error("Invalid badge size");
- const templates=Object.fromEntries(names.map(name=>[name,fs.readFileSync(path.join(dir,name),"utf8")]));
+ const templates=Object.fromEntries(names.map(name=>{const override=path.join(dir,name==="execution/root.md"?"execution.md":name);return [name,fs.readFileSync(fs.existsSync(override)?override:path.join(defaults,name),"utf8")];}));
  return {...style,templates};
 }
 function fill(template,values){
