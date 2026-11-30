@@ -1,0 +1,17 @@
+name: Execution summary
+description: Render one consolidated GitHub Actions execution report
+inputs:
+  results:
+    description: JSON needs context from the final reporting job
+    required: true
+  config:
+    description: Consumer-authored report configuration JSON file
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REPORT_RESULTS: ${{ inputs.results }}
+        REPORT_CONFIG: ${{ inputs.config }}
+      run: node "$GITHUB_ACTION_PATH/report.cjs"
