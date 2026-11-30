@@ -186,10 +186,20 @@ async function publishManual(env = process.env, deploy = cloudflareDeploy, reque
   return result;
 }
 async function retireClosed(env = process.env, request = api) {
-  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_run' ||
+  if (env.GITHUB_ACTIONS !== 'true' || !['workflow_run','pull_request_target'].includes(env.GITHUB_EVENT_NAME) || env.ACT === 'true' ||
       !/^[1-9][0-9]{0,8}$/.test(env.PR_NUMBER || '') ||
       !/^[a-f0-9]{40}$/.test(env.REQUEST_SHA || '') || !env.CI_DEFAULT_BRANCH)
     throw new Error('Retirement requires a trusted resolved PR closure');
+  if (env.GITHUB_EVENT_NAME === 'pull_request_target') {
+    const event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+    const pr = event.pull_request;
+    if (event.action !== 'closed' || event.repository?.full_name !== env.GITHUB_REPOSITORY ||
+        event.repository?.default_branch !== env.CI_DEFAULT_BRANCH ||
+        String(pr?.number) !== env.PR_NUMBER || pr?.base?.ref !== env.CI_DEFAULT_BRANCH ||
+        pr?.base?.repo?.full_name !== env.GITHUB_REPOSITORY ||
+        pr?.head?.sha !== env.REQUEST_SHA)
+      throw new Error('Retirement requires a trusted resolved PR closure');
+  }
   const config = settings(undefined, env);
   if (!config.enabled || !config.pull_requests) return null;
   const number = env.PR_NUMBER;

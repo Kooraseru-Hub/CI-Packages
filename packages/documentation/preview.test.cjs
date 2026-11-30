@@ -283,3 +283,18 @@ test('manual preview rejects stale or forged resolved targets and non-default di
   assert.equal(await publishManual(resolved,deploy,request),'deployed');
   assert.equal(count,1);
 });
+
+test('direct base-branch closure validates the event and current PR before retiring', async t => {
+  const file=path.join(temporary(t),'event.json'),sha='b'.repeat(40);
+  const pr={number:50,state:'closed',base:{ref:'source',repo:{full_name:repo}},head:{sha,repo:{full_name:repo}}};
+  const event={action:'closed',repository:{full_name:repo,default_branch:'source'},pull_request:pr};
+  fs.writeFileSync(file,JSON.stringify(event));
+  const env={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'pull_request_target',GITHUB_EVENT_PATH:file,PR_NUMBER:'50',REQUEST_SHA:sha,CI_DEFAULT_BRANCH:'source',GITHUB_REPOSITORY:repo,PREVIEW_CONFIG:configFile,GH_TOKEN:'fixture'};
+  let calls=0;
+  assert.equal(await retireClosed(env,async(method,resource)=>{assert.equal(method,'GET');calls++;return resource.endsWith('/pulls/50')?pr:[];}),null);
+  assert.equal(calls,2);
+  fs.writeFileSync(file,JSON.stringify({...event,action:'opened'}));
+  await assert.rejects(retireClosed(env,async()=>{throw Error('Unexpected API');}),/trusted resolved/);
+  fs.writeFileSync(file,JSON.stringify(event));
+  await assert.rejects(retireClosed({...env,REQUEST_SHA:'c'.repeat(40)},async()=>{throw Error('Unexpected API');}),/trusted resolved/);
+});
