@@ -1,7 +1,7 @@
 # Repository state
 
 State is generated operational data, not authored configuration. The package reads the
-`.ci-state/` tree from an immutable commit on a consumer's generated branch, rejects
+`state/` tree from an immutable commit on a consumer's generated branch, rejects
 unsafe entries, and records the observed head in `<output>.head`. The snapshot action
 is read-only. The consumer owns resource schemas and explicit adoption logic.
 
@@ -13,3 +13,5 @@ credentials or sensitive information in public repository state.
 
 The current loader expects an accessible HTTPS GitHub repository. Private repository
 authentication is not supplied by this package.
+
+Legacy `.ci-state/` snapshots are accepted for migration only. A commit containing both roots is rejected, rather than silently choosing one. The consumer must move the entire tree atomically.
