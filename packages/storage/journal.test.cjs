@@ -43,3 +43,24 @@ test("unsafe paths and nontrusted execution are rejected",async()=>{
  assert.throws(()=>files({"A": "","a":""}));
  assert.throws(()=>trusted({GITHUB_EVENT_NAME:"pull_request"},"owner/repo"));
 });
+
+test("journal write reads one fresh head and verifies the new inventory without downloading the same revision again",async t=>{
+ const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"journal-count-"));t.after(()=>fs.rm(tmp,{recursive:true,force:true}));
+ const objects=new Map(),counts={list:0,get:0,put:0};
+ const {hash}=require("./journal.cjs");
+ const store={
+  async list(){counts.list++;return [...objects].map(([key,bytes])=>({key,bytes:bytes.length}));},
+  async get(key,file,expected){counts.get++;const bytes=objects.get(key);assert.equal(hash(bytes),expected);await fs.writeFile(file,bytes);},
+  async put(prefix,file){counts.put++;const bytes=await fs.readFile(file),sha256=hash(bytes),key=prefix+"/"+sha256+"/state.json";objects.set(key,bytes);return {key,sha256};}
+ };
+ const j=journal(store);await j.initialize({},"a".repeat(40));
+ const reset=()=>Object.assign(counts,{list:0,get:0,put:0});
+ reset();const receipt=j.file("receipt.json");await receipt.write({status:"pending"},null);
+ assert.deepEqual(counts,{list:2,get:1,put:1});
+ reset();await assert.rejects(receipt.write({status:"uploaded"},null),/changed/);
+ assert.deepEqual(counts,{list:1,get:1,put:0});
+ const previous=await receipt.read();reset();await receipt.write({status:"uploaded"},previous.sha);
+ assert.deepEqual(counts,{list:2,get:1,put:1});
+ const head=await j.latest();assert.equal(head.value.pending,null);
+ reset();await j.update(head.digest,head.value.files);assert.deepEqual(counts,{list:1,get:1,put:0});
+});

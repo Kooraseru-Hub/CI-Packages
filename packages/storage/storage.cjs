@@ -37,8 +37,10 @@ function configText(env){
 function rcloneTransport({configFile,root,environment=cleanEnv(),executable="rclone"}){
  const target=k=>root+(k?"/"+key(k):"");
  async function run(args,{allowMissing=false}={}){
+  const started=Date.now();
   try{return (await exec(executable,["--config",configFile,"--log-level","ERROR","--retries","3","--low-level-retries","5","--contimeout","30s","--timeout","2m",...args],{env:environment,timeout:1800000,maxBuffer:16*1024*1024})).stdout;}
   catch(e){if(allowMissing&&[3,4].includes(e.code))return null;throw Error("rclone "+args[0]+" failed ("+(typeof e.code==="number"?e.code:"execution error")+"); check authentication, quotas, network, and object integrity");}
+  finally{if(process.env.CI_STORAGE_TIMINGS==="true")console.error("Storage "+args[0]+": "+(Date.now()-started)+"ms");}
  }
  return {
   put:(file,k)=>run(["copyto",file,target(k),"--immutable","--checksum"]),
