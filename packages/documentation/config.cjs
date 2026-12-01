@@ -28,6 +28,7 @@ function section(file, name) {
 }
 
 function previewHost(config) {
+  if (config.shared && !config.cloudflare_domain) throw new Error('Shared preview hostname must be resolved by the trusted deployment');
   const domain = config.cloudflare_domain || config.cloudflare_project + '.pages.dev';
   if (!/^[a-z0-9][a-z0-9-]{0,62}\.pages\.dev$/.test(domain))
     throw new Error('Invalid Cloudflare Pages public hostname');
@@ -38,16 +39,22 @@ function settings(file, env = process.env) {
   if (!file) throw new Error('Specify a preview configuration path');
   const config = section(file, 'github.previews');
   const defaults = { enabled: false, pull_requests: true,
-    branches: true, retention_days: 14, cloudflare_project: '' };
+    branches: true, retention_days: 14, cloudflare_project: '', shared: false };
   const all = { ...defaults, ...config };
-  for (const field of ['enabled', 'pull_requests', 'branches'])
+  for (const field of ['enabled', 'pull_requests', 'branches', 'shared'])
     if (typeof all[field] !== 'boolean') throw new Error('Invalid preview toggle: ' + field);
   if (!Number.isInteger(all.retention_days) || all.retention_days < 1 || all.retention_days > 90)
     throw new Error('Preview retention must be between 1 and 90 days');
+  if (all.shared && all.enabled) {
+    if (all.cloudflare_project || all.cloudflare_domain) throw new Error('Shared previews use organization configuration only');
+    all.cloudflare_project = env.CLOUDFLARE_PAGES_PROJECT || '';
+    if (!/^[1-9][0-9]{0,19}$/.test(env.GITHUB_REPOSITORY_ID || '')) throw new Error('Missing GitHub repository ID');
+    all.repositoryId = env.GITHUB_REPOSITORY_ID;
+  }
   if (!all.enabled && !all.cloudflare_project) return { ...all, repo: env.GITHUB_REPOSITORY };
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(all.cloudflare_project))
     throw new Error('Configure github.previews.cloudflare_project for Cloudflare Pages');
-  const cloudflare_domain = previewHost(all);
+  const cloudflare_domain = all.shared ? undefined : previewHost(all);
   const repo = env.GITHUB_REPOSITORY || '';
   if (!repositoryPattern.test(repo)) throw new Error('Missing valid GitHub repository');
   const [owner, name] = repo.split('/');
@@ -56,6 +63,14 @@ function settings(file, env = process.env) {
     accountId: env.CLOUDFLARE_ACCOUNT_ID || '', defaultBranch: env.CI_DEFAULT_BRANCH || '' };
 }
 
+function namespace(config) {
+  if (!config.shared) return '';
+  if (!/^[1-9][0-9]{0,19}$/.test(config.repositoryId || '')) throw new Error('Invalid shared preview repository ID');
+  return 'r' + config.repositoryId + '-';
+}
+function buildOrigin(config, candidate) {
+  return config.shared ? 'https://' + candidate.alias + '.preview.invalid' : 'https://' + candidate.alias + '.' + previewHost(config);
+}
 function target(input, config) {
   if (typeof input !== 'string' || input.length < 4 || input.length > 128)
     throw new Error('Missing preview_target; specify pr:50 or branch:feature/example');
@@ -65,7 +80,7 @@ function target(input, config) {
     const value = input.slice(3);
     if (!/^[1-9][0-9]{0,8}$/.test(value)) throw new Error('Invalid PR number');
     if (!config.pull_requests) throw new Error('PR preview targets are disabled');
-    return { type: 'pr', number: Number(value), alias: 'pr-' + value, remove };
+    return { type: 'pr', number: Number(value), alias: namespace(config) + 'pr-' + value, remove };
   }
   if (input.startsWith('branch:')) {
     const name = input.slice(7);
@@ -73,9 +88,9 @@ function target(input, config) {
         name.includes('/.') || name.startsWith('ci/') || name === (config.defaultBranch || 'source'))
       throw new Error('Invalid or reserved preview branch');
     if (!config.branches) throw new Error('Branch preview targets are disabled');
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,30);
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,config.shared ? 22 : 30);
     const hash = crypto.createHash('sha256').update(name).digest('hex').slice(0,8);
-    return { type: 'branch', name, alias: 'branch-' + slug + '-' + hash, remove };
+    return { type: 'branch', name, alias: namespace(config) + 'branch-' + slug + '-' + hash, remove };
   }
   throw new Error('Preview target must begin with pr: or branch:');
 }
@@ -118,4 +133,4 @@ async function resolveTarget(candidate, config, api) {
   return { ...candidate, sha: branch.object.sha };
 }
 
-module.exports = { root, section, settings, previewHost, target, workflowTarget, resolveTarget };
+module.exports = { root, section, settings, previewHost, buildOrigin, namespace, target, workflowTarget, resolveTarget };

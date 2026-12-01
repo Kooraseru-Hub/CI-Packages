@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { root, settings, target, resolveTarget, workflowTarget, previewHost } = require('./config.cjs');
+const { root, settings, target, resolveTarget, workflowTarget, previewHost, buildOrigin, namespace } = require('./config.cjs');
 const { api } = require('./github.cjs');
 const { syncComment, findOwned, bodyFor } = require('./comment.cjs');
 
@@ -12,7 +12,7 @@ function url(config, candidate) {
   return 'https://' + candidate.alias + '.' + previewHost(config) + config.base;
 }
 // A PR artifact is data, never a Cloudflare Worker or a configuration source.
-function copyStatic(source, destination) {
+function copyStatic(source, destination, rewrite) {
   const stat = fs.lstatSync(source);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Invalid static preview directory');
   fs.mkdirSync(destination, { recursive: true });
@@ -21,8 +21,14 @@ function copyStatic(source, destination) {
       throw new Error('Forbidden executable or control file in preview: ' + item.name);
     const from = path.join(source, item.name), to = path.join(destination, item.name);
     if (item.isSymbolicLink()) throw new Error('Linked preview asset');
-    if (item.isDirectory()) copyStatic(from, to);
-    else if (item.isFile()) fs.copyFileSync(from, to);
+    if (item.isDirectory()) copyStatic(from, to, rewrite);
+    else if (item.isFile()) {
+      if (rewrite && /\.(?:html?|xml|json|webmanifest|css|m?js|txt|svg)$/i.test(item.name)) {
+        const bytes = fs.readFileSync(from);
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        fs.writeFileSync(to, text.replaceAll(rewrite.from, rewrite.to));
+      } else fs.copyFileSync(from, to);
+    }
     else throw new Error('Non-regular preview asset');
   }
 }
@@ -45,7 +51,8 @@ function prepareUpload(config, candidate, source = process.env.PREVIEW_DIRECTORY
     if (!/^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*\/)*$/.test(config.base)) throw new Error('Invalid preview base');
     const dest = path.join(uploadDir, config.base.slice(1));
     fs.mkdirSync(dest, { recursive: true });
-    copyStatic(source, dest);
+    const rewrite = config.shared && config.cloudflare_domain ? { from: buildOrigin(config, candidate), to: 'https://' + candidate.alias + '.' + previewHost(config) } : undefined;
+    copyStatic(source, dest, rewrite);
   }
   return uploadDir;
   } catch (error) { fs.rmSync(uploadDir, { recursive: true, force: true }); throw error; }
@@ -54,12 +61,13 @@ function prepareUpload(config, candidate, source = process.env.PREVIEW_DIRECTORY
 // 410 replacement, remove older immutable deployments from this exact alias.
 async function pruneRetired(config, candidate, env, request = fetch) {
   if (!candidate.remove) return 0;
+  if (config.shared && !candidate.alias.startsWith(namespace(config))) throw new Error('Cannot prune another repository namespace');
   const base = 'https://api.cloudflare.com/client/v4/accounts/' + config.accountId +
     '/pages/projects/' + config.cloudflare_project + '/deployments';
   const headers = { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN,
     Accept: 'application/json' };
   async function call(url, method) {
-    const response = await request(url, { method, headers, signal: AbortSignal.timeout(30000) });
+    const response = await request(url, { method, headers, redirect: 'error', signal: AbortSignal.timeout(30000) });
     // Preserve the API's error code and bounded message so a failing cleanup can
     // distinguish deployment listing from deletion without logging tokens or URLs.
     const json = await response.json().catch(() => null);
@@ -104,12 +112,18 @@ async function verifyProjectHost(config, env, request = fetch) {
     '/pages/projects/' + config.cloudflare_project;
   const response = await request(endpoint, { headers: {
     Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN, Accept: 'application/json',
-  }, signal: AbortSignal.timeout(30000) });
+  }, redirect: 'error', signal: AbortSignal.timeout(30000) });
   if (!response.ok) throw new Error('Cloudflare project lookup HTTP ' + response.status);
   const payload = await response.json();
   if (payload.success !== true || typeof payload.result?.subdomain !== 'string')
     throw new Error('Cloudflare did not return the project public hostname');
   const actual = previewHost({ ...config, cloudflare_domain: payload.result.subdomain });
+  if (config.shared) {
+    if (payload.result.name !== config.cloudflare_project || typeof payload.result.production_branch !== 'string' || !payload.result.production_branch) throw new Error('Shared project identity or production branch unavailable');
+    config.cloudflare_domain = actual;
+    config.productionBranch = payload.result.production_branch;
+    return actual;
+  }
   if (actual !== previewHost(config))
     throw new Error('Set github.previews.cloudflare_domain to ' + actual + ' before publishing');
   return actual;
@@ -118,6 +132,7 @@ async function cloudflareDeploy(config, candidate, env = process.env) {
   if (!env.CLOUDFLARE_API_TOKEN || !/^[0-9a-f]{32}$/i.test(config.accountId))
     throw new Error('Configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in ci-preview-cloudflare');
   await verifyProjectHost(config, env);
+  if (config.shared && (!candidate.alias.startsWith(namespace(config)) || candidate.alias === config.productionBranch)) throw new Error('Shared preview target is outside its repository namespace or is the production branch');
   const dest = prepareUpload(config, candidate, env.PREVIEW_DIRECTORY);
   try {
   const program = process.platform === 'win32' ? 'npx.cmd' : 'npx';
@@ -136,8 +151,7 @@ async function cloudflareDeploy(config, candidate, env = process.env) {
   }
   const label = candidate.remove ? 'Retired preview alias: ' : 'Published preview: ';
   console.log('::notice::' + label + url(config, candidate));
-  if (env.GITHUB_STEP_SUMMARY)
-    fs.appendFileSync(env.GITHUB_STEP_SUMMARY, '\n' + label + url(config, candidate) + '\n');
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, 'url=' + url(config, candidate) + '\n');
   return url(config, candidate);
   } finally { fs.rmSync(dest, { recursive: true, force: true }); }
 }
@@ -173,7 +187,7 @@ async function resolveManual(env = process.env, request = api) {
   const { config, requested, candidate } = manualContext(env);
   const resolved = await resolveTarget(candidate, config, (method, resource) => request(method, resource, env.GH_TOKEN));
   return { requested, sha: resolved.sha || '', remove: String(resolved.remove), alias: resolved.alias,
-    base: config.base, site: 'https://' + resolved.alias + '.' + previewHost(config) };
+    base: config.base, site: buildOrigin(config, resolved) };
 }
 async function publishManual(env = process.env, deploy = cloudflareDeploy, request = api, comment = syncComment) {
   const { config, requested, candidate } = manualContext(env);
@@ -226,7 +240,7 @@ if (require.main === module) {
   const command = process.argv[2], handler = command === '--rehearse'
     ? async () => { const config = settings(); if (!config.enabled) return; const output = prepareUpload(config, { remove: false }); fs.rmSync(output, { recursive: true, force: true }); }
     : command === '--build-settings'
-    ? async () => { const config = settings(); if (!config.enabled || !config.pull_requests) return; const candidate = target('pr:' + process.env.PR_NUMBER, config); for (const [key, value] of Object.entries({ enabled: 'true', base: config.base, site: 'https://' + candidate.alias + '.' + previewHost(config) })) fs.appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n'); }
+    ? async () => { const config = settings(); if (!config.enabled || !config.pull_requests) return; const candidate = target('pr:' + process.env.PR_NUMBER, config); for (const [key, value] of Object.entries({ enabled: 'true', base: config.base, site: buildOrigin(config, candidate) })) fs.appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n'); }
     : command === '--manual-resolve'
     ? async () => { for (const [key, value] of Object.entries(await resolveManual())) fs.appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n'); }
     : command === '--manual' ? publishManual : command === '--retire' ? retireClosed : command === '--native' ? publishNative : null;
