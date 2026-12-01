@@ -1,0 +1,34 @@
+name: Persistent storage
+description: Transfer or verify an immutable object using organization storage
+inputs:
+  operation:
+    required: true
+    description: put, get, list, or smoke
+  key:
+    required: false
+    description: Object key or prefix
+  file:
+    required: false
+    description: Local source or destination
+  sha256:
+    required: false
+    description: Required digest for get
+  policy:
+    required: true
+    description: Path to pre-resolved trusted policy snapshot
+outputs:
+  result:
+    description: JSON storage receipt or inventory
+    value: ${{ steps.storage.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - id: storage
+      shell: bash
+      env:
+        STORAGE_OPERATION: ${{ inputs.operation }}
+        STORAGE_KEY: ${{ inputs.key }}
+        STORAGE_FILE: ${{ inputs.file }}
+        STORAGE_DIGEST: ${{ inputs.sha256 }}
+        STORAGE_POLICY_FILE: ${{ inputs.policy }}
+      run: node "$GITHUB_ACTION_PATH/storage.cjs" "$STORAGE_OPERATION" "$STORAGE_KEY" "$STORAGE_FILE" "$STORAGE_DIGEST"
