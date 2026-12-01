@@ -81,8 +81,12 @@ function render(needs,config,{server="https://github.com",repository,runId,attem
   groups.set(group,rows);
   if(v.result==="failure"||v.result==="cancelled"){
    actions.push("### "+safe(spec.label||id),"",safe(spec[v.result]||"Inspect the failed job logs, correct the cause, then rerun the appropriate operation."),"");
-   for(const a of spec.links||[])actions.push(makeBadge(a.label,"info","lu:ExternalLink",a.url));
-   if(Number.isSafeInteger(target))actions.push(makeBadge("Inspect job logs","failure","githubactions",base+"/job/"+target));
+   const links=new Map();
+   for(const a of spec.links||[])if(!links.has(a.url))links.set(a.url,makeBadge(a.label,"info","lu:ExternalLink",a.url));
+   for(const j of failed)if(Number.isSafeInteger(j.id))links.set(base+"/job/"+j.id,makeBadge("logs: "+j.name,"failure","githubactions",base+"/job/"+j.id));
+   if(!failed.length&&Number.isSafeInteger(target))links.set(base+"/job/"+target,makeBadge("Inspect job logs","failure","githubactions",base+"/job/"+target));
+   if(detail.length)actions.push("Failed steps: "+detail.join("; "),"");
+   actions.push([...links.values()].join(" "));
    actions.push("");
   }
  }

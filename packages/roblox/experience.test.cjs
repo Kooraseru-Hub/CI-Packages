@@ -41,3 +41,20 @@ test("unconfirmed activation fails without retrying mutation",async()=>{
  await assert.rejects(reconcile(config,{...f,key:"test",confirm:true,wait:async()=>{}}),/not public after activation/);
  assert.equal(f.calls.filter(x=>x.method==="POST").length,1);
 });
+
+test("inspect and metadata phases do not activate; visibility independently activates",async()=>{
+ const f=fixture();const opts={...f,key:"test",confirm:true,wait:async()=>{}};
+ assert.equal((await reconcile(config,{...opts,phase:"inspect"})).mode,"inspected");
+ assert.ok(f.calls.every(x=>x.method==="GET"));
+ assert.equal((await reconcile(config,{...opts,phase:"metadata"})).mode,"updated");
+ assert.equal(f.calls.filter(x=>x.method==="POST").length,0);
+ assert.equal((await reconcile(config,{...opts,phase:"metadata"})).mode,"unchanged");
+ assert.equal(f.calls.filter(x=>x.method==="PATCH").length,1);
+ assert.equal((await reconcile(config,{...opts,phase:"visibility"})).mode,"activated");
+});
+test("reports missing credentials separately from rejected reads and readback mismatch",async()=>{
+ await assert.rejects(reconcile(config,{confirm:true}),/CREDENTIAL_MISSING/);
+ for(const [status,code] of [[401,"AUTHENTICATION_FAILED"],[403,"ACCESS_DENIED"],[503,"SERVICE_ERROR"]])await assert.rejects(reconcile(config,{confirm:true,key:"test",request:async()=>new Response(null,{status})}),new RegExp(code));
+ const f=fixture();const request=async(url,opts)=>opts.method==="PATCH"?Response.json({}):f.request(url,opts);
+ await assert.rejects(reconcile(config,{key:"test",confirm:true,request,wait:async()=>{},phase:"metadata"}),/VERIFICATION_FAILED.*displayName/);
+});
