@@ -7,6 +7,7 @@ Each directory is an independently callable capability. Use the package directly
 - [documentation](documentation/README.md): build documentation, compare rendered structure and verify, deploy and retire static previews.
 - [devforum](devforum/README.md): native uploads and verified public post publication.
 - [roblox](roblox/README.md): build Roblox ModuleScript models from Git history.
+- [storage](storage/README.md): immutable persistent storage via the organization-selected transport.
 
 Package conventions:
 
