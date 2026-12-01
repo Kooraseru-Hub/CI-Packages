@@ -28,7 +28,8 @@ test("real local rclone round trip, content address, duplicate retry, exclusive 
  await assert.rejects(store.get(receipt.key,destination,receipt.sha256),/EEXIST/);
  assert.equal((await store.list("artifacts/123/1"))[0].key,receipt.key);
  await fs.writeFile(path.join(tmp,"remote",receipt.key),"corrupt");
- await assert.rejects(store.put("artifacts/123/1",file));
+ await assert.rejects(store.put("artifacts/123/1",file),/integrity/);
+ assert.equal(await fs.readFile(path.join(tmp,"remote",receipt.key),"utf8"),"corrupt");
  await assert.rejects(store.get(receipt.key,path.join(tmp,"invalid.txt"),receipt.sha256),/integrity/);
  await fs.writeFile(file,"x".repeat(1025));
  await assert.rejects(store.put("artifacts/123/1",file),/oversized/);

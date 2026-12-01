@@ -36,20 +36,23 @@ function configText(env){
 }
 function rcloneTransport({configFile,root,environment=cleanEnv(),executable="rclone"}){
  const target=k=>root+(k?"/"+key(k):"");
- async function run(args){
+ async function run(args,{allowMissing=false}={}){
   try{return (await exec(executable,["--config",configFile,"--log-level","ERROR","--retries","3","--low-level-retries","5","--contimeout","30s","--timeout","2m",...args],{env:environment,timeout:1800000,maxBuffer:16*1024*1024})).stdout;}
-  catch(e){throw Error("rclone "+args[0]+" failed ("+(typeof e.code==="number"?e.code:"execution error")+"); check authentication, quotas, network, and object integrity");}
+  catch(e){if(allowMissing&&[3,4].includes(e.code))return null;throw Error("rclone "+args[0]+" failed ("+(typeof e.code==="number"?e.code:"execution error")+"); check authentication, quotas, network, and object integrity");}
  }
  return {
   put:(file,k)=>run(["copyto",file,target(k),"--immutable","--checksum"]),
-  get:(k,file)=>run(["copyto",target(k),file,"--checksum"]),
+  get:(k,file,maxBytes)=>run(["copyto",target(k),file,"--checksum","--max-transfer",String(maxBytes),"--cutoff-mode","hard"]),
+  stat:async k=>{const output=await run(["lsjson",target(k),"--stat"],{allowMissing:true});return output===null?null:JSON.parse(output);},
   list:async prefix=>JSON.parse(await run(["lsjson",target(prefix),"--recursive","--files-only"]))
  };
 }
 function storage(transport,{maxObjectBytes,retentionDays}){
  async function verify(k,expected,temporary){
   if(!shaPattern.test(expected))throw Error("Invalid expected SHA-256");
-  await transport.get(key(k),temporary);
+  const info=await transport.stat(key(k));
+  if(!info||info.IsDir||!Number.isSafeInteger(info.Size)||info.Size<0||info.Size>maxObjectBytes)throw Error("Missing or oversized stored object");
+  await transport.get(k,temporary,maxObjectBytes+1);
   const actual=await digest(temporary);
   if(actual.sha256!==expected||actual.bytes>maxObjectBytes)throw Error("Stored object failed integrity verification");
   return actual;
@@ -64,9 +67,11 @@ function storage(transport,{maxObjectBytes,retentionDays}){
    const info=await digest(file);
    if(info.bytes>maxObjectBytes)throw Error("Storage object exceeds maximum size");
    const object=key(prefix+"/"+info.sha256+"/"+name);
-   await transport.put(file,object);
+   const existing=await transport.stat(object);
+   if(existing&&(existing.IsDir||existing.Size!==info.bytes))throw Error("Existing object size mismatch");
    const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"ci-storage-check-"));
-   try{const actual=await verify(object,info.sha256,path.join(tmp,"object"));if(actual.bytes!==info.bytes)throw Error("Storage object size mismatch");}
+   try{if(!existing)await transport.put(file,object);
+    const actual=await verify(object,info.sha256,path.join(tmp,"object"));if(actual.bytes!==info.bytes)throw Error("Storage object size mismatch");}
    finally{await fs.rm(tmp,{recursive:true,force:true});}
    return {key:object,...info};
   },
