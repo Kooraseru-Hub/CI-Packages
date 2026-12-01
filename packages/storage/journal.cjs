@@ -105,10 +105,10 @@ function journal(store){
   check(head.value.parent===(all.at(-2)?.digest??null),"State predecessor does not match inventory");
   return head;
  }
- async function append(expected,proposed){
-  check(expected===null||hex.test(expected),"Explicit expected state digest required");
-  const current=await latest();
-  check((current?.digest??null)===expected,"State changed concurrently; reconcile before retrying");
+ // Only called with a freshly read head by the public operations below.
+ // Writers are externally serialized; this is not a distributed CAS.
+ async function append(current,proposed){
+  const expected=current?.digest??null;
   const value=record({version:1,sequence:(current?.sequence??0)+1,parent:expected,migration:proposed.migration,files:proposed.files,pending:proposed.pending??null});
   const bytes=canonical(value),digest=hash(bytes);
   if(current&&JSON.stringify(current.value.files)===JSON.stringify(value.files)&&JSON.stringify(current.value.pending)===JSON.stringify(value.pending)&&current.value.migration===value.migration)return current;
@@ -117,29 +117,31 @@ function journal(store){
    const receipt=await store.put(PREFIX+"/"+seq(value.sequence),file);
    check(receipt.sha256===digest&&receipt.key===PREFIX+"/"+seq(value.sequence)+"/"+digest+"/state.json","Invalid state write receipt");
   });
-  const verified=await latest();
-  check(verified?.digest===digest,"State write could not be verified; do not retry side effects");
-  return verified;
+  // store.put already verified the actual object bytes by downloading them.
+  // Re-list to detect forks, missing revisions and a superseding writer.
+  const verified=(await inventory()).at(-1);
+  check(verified?.digest===digest&&verified.sequence===value.sequence,"State write could not be verified; do not retry side effects");
+  return {...verified,value};
  }
  async function initialize(initial,migration){
   const previous=await latest();
   if(previous){check(previous.value.migration===migration&&JSON.stringify(previous.value.files)===JSON.stringify(files(initial))&&previous.value.pending===null,"State already initialized with different data");return previous;}
-  return append(null,{files:initial,migration,pending:null});
+  return append(previous,{files:initial,migration,pending:null});
  }
  async function update(expected,next){
   const head=await latest();check(head&&head.digest===expected&&!head.value.pending,"State changed or publication needs recovery");
-  return append(expected,{...head.value,files:next});
+  return append(head,{...head.value,files:next});
  }
  async function prepare(expected,before,after,next){
   const head=await latest();check(head&&head.digest===expected&&!head.value.pending,"State changed or publication needs recovery");
-  return append(expected,{...head.value,pending:{before,after,files:next}});
+  return append(head,{...head.value,pending:{before,after,files:next}});
  }
  async function recover(main){
   check(gitHex.test(main),"Invalid public revision");
   const head=await latest();check(head,"State not initialized");
   const p=head.value.pending;if(!p)return head;
   check(main===p.before||main===p.after,"Public branch changed unexpectedly; resolve pending publication");
-  return append(head.digest,{...head.value,files:main===p.after?p.files:head.value.files,pending:null});
+  return append(head,{...head.value,files:main===p.after?p.files:head.value.files,pending:null});
  }
  function file(name){
   safe(name);check(name.endsWith(".json"),"Expected JSON state file");
@@ -151,7 +153,7 @@ function journal(store){
     const head=await latest();check(head&&!head.value.pending,"State not initialized or publication needs recovery");
     const existing=head.value.files[name];check((existing===undefined?null:hash(Buffer.from(existing,"base64")))===expected,"State record changed concurrently");
     const bytes=Buffer.from(JSON.stringify(value,null,2)+"\n");
-    await update(head.digest,{...head.value.files,[name]:bytes.toString("base64")});
+    await append(head,{...head.value,files:{...head.value.files,[name]:bytes.toString("base64")}});
     return {sha:hash(bytes),record:value};
    }
   };
