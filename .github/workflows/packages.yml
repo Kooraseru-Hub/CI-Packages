@@ -113,6 +113,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
+      - name: verify official open cloud contract
+        run: |
+          mkdir -p build/contracts
+          curl --fail --silent --show-error --max-time 60 "https://raw.githubusercontent.com/Roblox/creator-docs/47ec857d6a0805124d089d3a2f68d970ccbf70d0/content/en-us/reference/cloud/cloud.docs.json" -o build/contracts/roblox.json
+          node packages/roblox/api-contract.cjs build/contracts/roblox.json
       - run: node --test packages/roblox/*.test.cjs
       - run: |
           mkdir -p build/model

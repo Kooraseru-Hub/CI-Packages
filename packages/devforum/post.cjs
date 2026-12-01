@@ -64,24 +64,43 @@ function cookedImages(raw, cooked) {
 
 function publicImageURL(value) {
   const url = new URL(value, ORIGIN);
-  // Only unsigned native storage URLs, never arbitrary remote hosts or secure-upload routes.
+  // Accept exact first-party native routes; secure routes must prove anonymous access.
   requireThat(url.protocol === "https:" && !url.username && !url.password && !url.port &&
     !url.search && !url.hash && (
       url.hostname === "devforum-uploads.s3.dualstack.us-east-2.amazonaws.com" ||
-      (url.origin === ORIGIN && /^\/(?:uploads|optimized)\//.test(url.pathname))
+      (url.origin === ORIGIN && /^\/(?:uploads|optimized|secure-uploads\/(?:uploads|optimized))\//.test(url.pathname))
     ), "Unexpected cooked image storage URL");
   return url.href;
 }
 
-async function imageAvailable(url, request = fetch) {
-  const response = await request(publicImageURL(url), {
-    redirect: "error", credentials: "omit", cache: "no-store",
-    headers: { Range: "bytes=0-7" }, signal: AbortSignal.timeout(15000),
-  });
-  if (response.status === 403 || response.status === 404) {
+// Follow only redirects issued by the first-party secure route, and only to the
+// known native storage host. No cookies, API keys, referer or signed URL logging.
+async function anonymousImageResponse(value, request=fetch, headers) {
+  let url=publicImageURL(value);
+  for(let hop=0;hop<3;hop++){
+    const response=await request(url,{redirect:"manual",credentials:"omit",cache:"no-store",...(headers?{headers}:{}),signal:AbortSignal.timeout(15000)});
+    if([401,403,404].includes(response.status)){await response.body?.cancel();return null;}
+    if(![301,302,303,307,308].includes(response.status))return response;
+    const location=response.headers.get("location");
     await response.body?.cancel();
-    return false;
+    if(!location)return null;
+    let next;
+    try{next=new URL(location,url);}catch{return null;}
+    if(next.protocol!=="https:"||next.username||next.password||next.port||next.hash)return null;
+    if(next.origin===ORIGIN){
+      try{url=publicImageURL(next.href);}catch{return null;}
+    }else{
+      if(new URL(url).origin!==ORIGIN||!new URL(url).pathname.startsWith("/secure-uploads/")||
+        next.hostname!=="devforum-uploads.s3.dualstack.us-east-2.amazonaws.com"||
+        !/^\/(?:uploads|optimized)\//.test(next.pathname))return null;
+      url=next.href;
+    }
   }
+  return null;
+}
+async function imageAvailable(url, request = fetch) {
+  const response=await anonymousImageResponse(url,request,{Range:"bytes=0-7"});
+  if(!response)return false;
   requireThat(response.status === 200 || response.status === 206,
     "Public image check failed (HTTP " + response.status + ")");
   const bytes = Buffer.from(await response.arrayBuffer());
@@ -116,11 +135,9 @@ async function originalBlobs(post, request = fetch) {
     for (const value of urls) {
       let url;
       try { url = new URL(publicImageURL(value)); } catch { continue; }
-      if (!url.pathname.startsWith("/uploads/original/")) continue;
-      const response = await request(url.href, {
-        redirect: "error", credentials: "omit", cache: "no-store",
-        signal: AbortSignal.timeout(15000)
-      });
+      if (!/^\/(?:secure-uploads\/)?uploads\/original\//.test(url.pathname)) continue;
+      const response = await anonymousImageResponse(url.href,request);
+      if(!response)continue;
       if (response.status !== 200 || !response.body ||
           Number(response.headers.get("content-length")) > limit) {
         await response.body?.cancel();
@@ -249,7 +266,8 @@ function createPublisher(config, key, client, request = fetch, wait = sleep) {
           const uploads = await availableUploads(post, request, checked);
           const count = Object.values(uploads).filter(Boolean).length;
           if (count === expected) return { changed, verified: count };
-          lastFailure = "Only " + count + " of " + expected + " native PNGs verified";
+          const missing=[...rawImages(raw)].filter(([,ref])=>uploads[ref]!==true).map(([alt])=>alt);
+          lastFailure = "Only " + count + " of " + expected + " native PNGs verified; inaccessible: "+missing.join(", ");
         } catch (error) {
           // A rejected promise must not poison the next observation of the post.
           checked.clear();

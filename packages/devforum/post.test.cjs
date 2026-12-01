@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPublisher, digest, rawImages, publicImageURL } = require("./post.cjs");
+const { createPublisher, digest, rawImages, publicImageURL, imageAvailable } = require("./post.cjs");
 const { fingerprint, cachedUpload, upload } = require("./upload.cjs");
 const png = Buffer.from([137,80,78,71,13,10,26,10]);
 const ref = "upload://abc.png";
@@ -147,4 +147,16 @@ test("preflight marks rejected existing storage unavailable without fetching it;
   assert.deepEqual(await p.prepare(),{digest:digest(raw),validUploads:{[ref]:false}});
   await assert.rejects(p.publish(raw,digest(raw)),/failed anonymous verification: Unexpected cooked image storage URL/);
   assert.ok(!t.calls.some(c=>c.url.includes("/secure-uploads/")));
+});
+
+test("first-party secure upload is public only if anonymously served as PNG",async()=>{
+ const url="https://devforum.roblox.com/secure-uploads/uploads/original/5X/example.png";
+ const target="https://devforum-uploads.s3.dualstack.us-east-2.amazonaws.com/uploads/original/5X/example.png?X-Amz-Signature=fixture";
+ const seen=[];
+ const request=async(u,opts)=>{seen.push(u);assert.equal(opts.credentials,"omit");assert.equal(opts.redirect,"manual");assert.equal(opts.headers["User-Api-Key"],undefined);return u===url?new Response(null,{status:302,headers:{location:target}}):new Response(png,{status:206});};
+ assert.equal(await imageAvailable(url,request),true);
+ assert.deepEqual(seen,[url,target]);
+ assert.equal(await imageAvailable(url,async()=>new Response(null,{status:403})),false);
+ for(const location of ["https://evil.example/image.png","https://devforum.roblox.com/login"]){let requests=0;assert.equal(await imageAvailable(url,async()=>{requests++;return new Response(null,{status:302,headers:{location}})}),false);assert.equal(requests,1);}
+ assert.throws(()=>publicImageURL(target),/Unexpected/);
 });
