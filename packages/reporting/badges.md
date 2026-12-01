@@ -1,0 +1,3 @@
+# Organization badge resolver
+
+`require('./badges.cjs')` exports `load(repository)`, `properties(snapshot, slot)`, `url(snapshot, descriptor)`, and `inventory(snapshot, descriptors, repository)`. Consumers supply their repository identity, labels, icons and semantic slots. The resolver fetches the organization `.github/config/badges.json` and selected `config/themes/<theme>.json` at the same public Git revision, without credentials. It does not own consumer README content or publication policy. Static and GitHub live stars/forks URLs share the same style. Inject `resolveRevision` and `request` for deterministic tests. Pin this package to a reviewed commit in each consumer; do not import an unpinned remote script.
