@@ -11,6 +11,9 @@ inputs:
     description: Consumer-relative static site artifact
     default: ''
 outputs:
+  url:
+    description: Verified published or retired preview URL
+    value: ${{ steps.preview.outputs.url }}
   enabled:
     description: Whether PR preview building is enabled
     value: ${{ steps.preview.outputs.enabled }}

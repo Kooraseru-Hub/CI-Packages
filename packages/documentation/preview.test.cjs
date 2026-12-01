@@ -298,3 +298,30 @@ test('direct base-branch closure validates the event and current PR before retir
   fs.writeFileSync(file,JSON.stringify(event));
   await assert.rejects(retireClosed({...env,REQUEST_SHA:'c'.repeat(40)},async()=>{throw Error('Unexpected API');}),/trusted resolved/);
 });
+
+test('shared project uses organization settings and collision-free stable repository IDs', t => {
+ const file=path.join(temporary(t),'targets.toml');
+ fs.writeFileSync(file,'[github.previews]\nenabled = true\nshared = true\n');
+ const env={GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:'123',CLOUDFLARE_PAGES_PROJECT:'proposal-preview'};
+ const c=settings(file,env), other=settings(file,{...env,GITHUB_REPOSITORY_ID:'456'});
+ assert.equal(c.cloudflare_project,'proposal-preview');
+ assert.equal(target('pr:50',c).alias,'r123-pr-50');
+ assert.notEqual(target('pr:50',c).alias,target('pr:50',other).alias);
+ assert.equal(target('pr:50',settings(file,{...env,GITHUB_REPOSITORY:'Example/Renamed'})).alias,'r123-pr-50');
+ assert.ok(target('branch:'+ 'x'.repeat(100),settings(file,{...env,GITHUB_REPOSITORY_ID:'1'.repeat(20)})).alias.length<=63);
+ assert.throws(()=>settings(file,{...env,CLOUDFLARE_PAGES_PROJECT:''}),/cloudflare_project/);
+ assert.throws(()=>settings(file,{...env,GITHUB_REPOSITORY_ID:''}),/repository ID/);
+});
+test('trusted lookup discovers shared hostname and static output is rewritten without credentials', async t=>{
+ const c={...config(),shared:true,repositoryId:'123',cloudflare_project:'proposal-preview'};
+ const candidate={...target('pr:50',c),sha:'a'.repeat(40)};
+ const mock=async()=>({ok:true,json:async()=>({success:true,result:{name:'proposal-preview',subdomain:'proposal-preview-abc.pages.dev',production_branch:'main'}})});
+ assert.equal(await verifyProjectHost(c,{CLOUDFLARE_API_TOKEN:'fixture'},mock),'proposal-preview-abc.pages.dev');
+ assert.match(bodyFor(c,candidate,false),/r123-pr-50\.proposal-preview-abc\.pages\.dev/);
+ const src=temporary(t);
+ fs.writeFileSync(path.join(src,'index.html'),'<link href="https://r123-pr-50.preview.invalid/Kooraseru/Template/">');
+ const dir=prepareUpload(c,candidate,src);t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ assert.match(fs.readFileSync(path.join(dir,c.base.slice(1),'index.html'),'utf8'),/https:\/\/r123-pr-50\.proposal-preview-abc\.pages\.dev/);
+ assert.throws(()=>bodyFor(c,{...candidate,alias:'r456-pr-50'},false),/identity/);
+ await assert.rejects(pruneRetired(c,{...candidate,alias:'r456-pr-50',remove:true},{},async()=>{throw Error('Unexpected request')}),/namespace/);
+});

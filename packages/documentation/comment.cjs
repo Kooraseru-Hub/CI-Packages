@@ -3,7 +3,7 @@
 // Never post a preview link until Cloudflare returns successful deployment.
 // Never edit comments by other authors, even if they copy the marker.
 const { api } = require('./github.cjs');
-const { previewHost } = require('./config.cjs');
+const { previewHost, target } = require('./config.cjs');
 
 const marker = '<!-- template-ci:documentation-preview:v1 -->';
 const botId = 41898282; // github-actions[bot]
@@ -13,7 +13,7 @@ const repoPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function bodyFor(config, candidate, closed) {
   if (candidate.type !== 'pr' ||
       !Number.isSafeInteger(candidate.number) || candidate.number < 1 ||
-      candidate.alias !== 'pr-' + candidate.number ||
+      candidate.alias !== target('pr:' + candidate.number, config).alias ||
       !repoPattern.test(config.repo || '') ||
       !/^[a-z0-9][a-z0-9-]{0,62}$/.test(config.cloudflare_project || '') ||
       !/^\/(?:[a-zA-Z0-9._~-]+\/)*$/.test(config.base || '')) {
