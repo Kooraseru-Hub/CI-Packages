@@ -68,9 +68,10 @@ function receiptStore(repository, config, token, request = fetch) {
     }
   };
 }
-function forumTransport(config, repository, {key,client,token,request=fetch,wait=sleep} = {}) {
+function forumTransport(config, repository, {key,client,token,request=fetch,wait=sleep,receipts} = {}) {
   check(key && client && !/[\r\n]/.test(key+client),"Missing DevForum credentials");
-  const store=receiptStore(repository,config,token,request);
+  const store=receipts || receiptStore(repository,config,token,request);
+  check(["verifyBranch","load","reserve","complete"].every(k=>typeof store[k]==="function"),"Invalid receipt adapter");
   async function api(method,route,body,authenticated=true) {
     const headers={Accept:"application/json",...(authenticated?{"User-Api-Key":key,"User-Api-Client-Id":client}:{})};
     if(body)headers["Content-Type"]="application/json";
@@ -126,15 +127,15 @@ function forumTransport(config, repository, {key,client,token,request=fetch,wait
     }
   };
 }
-async function send(repository, tag, config, approval, {env=process.env,request=fetch,wait=sleep} = {}) {
+async function send(repository, tag, config, approval, {env=process.env,request=fetch,wait=sleep,receipts} = {}) {
   check(/^[a-f0-9]{64}$/.test(approval || ""),"Exact reviewed approval SHA-256 required");
   identity(repository,config.destination.topicId,tag);
-  trusted(env,repository,config.delivery?.receiptBranch);
+  trusted(env,repository,receipts ? undefined : config.delivery?.receiptBranch);
   // Rebuild from current public state before any GitHub or forum mutation.
   const plan=await prepare(repository,tag,config,{token:env.GH_TOKEN,request});
   check(plan.approval===approval,"Release draft changed; review a new draft");
   return deliver(plan,{approval,io:forumTransport(config,repository,{key:env.DEVFORUM_UPLOAD_KEY,
-    client:env.DEVFORUM_UPLOAD_CLIENT,token:env.GH_TOKEN,request,wait})});
+    client:env.DEVFORUM_UPLOAD_CLIENT,token:env.GH_TOKEN,request,wait,receipts})});
 }
 module.exports={receiptStore,forumTransport,send};
 if(require.main===module){
