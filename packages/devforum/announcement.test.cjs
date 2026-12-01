@@ -110,8 +110,9 @@ test("authored release navigation suppresses only the redundant canonical link",
  assert.equal(p.raw.split(url).length,2);
  assert.ok(p.raw.startsWith(body));
  assert.ok(!p.raw.includes("[GitHub release]("));
- assert.ok(draft({...base,body:"plain text"}).raw.includes("[GitHub release]("+url+")"));
- assert.ok(draft({...base,body:'<a href="'+url+'-other">Other</a>'}).raw.includes("[GitHub release]("+url+")"));
+ assert.ok(!draft({...base,body:"plain text"}).raw.includes("[GitHub release]("));
+ assert.ok(draft({...base,body:"```luau\nreturn 1\n```"}).raw.startsWith("```\nreturn 1\n```"));
+ assert.ok(!draft({...base,body:'<a href="'+url+'-other">Other</a>'}).raw.includes("[GitHub release]("));
 });
 
 

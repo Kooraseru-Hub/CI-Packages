@@ -44,7 +44,7 @@ function rcloneTransport({configFile,root,environment=cleanEnv(),executable="rcl
   put:(file,k)=>run(["copyto",file,target(k),"--immutable","--checksum"]),
   get:(k,file,maxBytes)=>run(["copyto",target(k),file,"--checksum","--max-transfer",String(maxBytes),"--cutoff-mode","hard"]),
   stat:async k=>{const output=await run(["lsjson",target(k),"--stat"],{allowMissing:true});return output===null?null:JSON.parse(output);},
-  list:async prefix=>JSON.parse(await run(["lsjson",target(prefix),"--recursive","--files-only"]))
+  list:async prefix=>{const output=await run(["lsjson",target(prefix),"--recursive","--files-only"],{allowMissing:!!prefix});return output===null?[]:JSON.parse(output);}
  };
 }
 function storage(transport,{maxObjectBytes,retentionDays}){
