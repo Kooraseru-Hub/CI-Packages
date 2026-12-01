@@ -1,6 +1,7 @@
 "use strict";
 const fs=require("node:fs");
 const {setTimeout:sleep}=require("node:timers/promises");
+const {patchPlace}=require("./api-contract.cjs");
 const httpClass=status=>status===401?"AUTHENTICATION_FAILED":status===403?"ACCESS_DENIED":status===429||status>=500?"SERVICE_ERROR":"REQUEST_REJECTED";
 const id=v=>typeof v==="string"&&/^[1-9]\d{0,19}$/.test(v);
 function plan(config) {
@@ -31,17 +32,23 @@ async function reconcile(config,{key,confirm=false,request=fetch,wait=sleep,phas
     return result;
   }
   const before=await readUniverse();
-  const root=await read("/cloud/v2/"+place);
-  if(root.path!==place||root.root!==true)throw Error("Unexpected root place identity");
+  const placeEndpoint="/cloud/v2/"+place;
+  async function readRoot(){
+    const root=await read(placeEndpoint);
+    if(root.path!==place||root.root!==true)throw Error("Unexpected root place identity");
+    return root;
+  }
+  const root=await readRoot();
   if(phase==="inspect")return {mode:"inspected",visibility:before.visibility};
-  const fields=phase==="visibility"?[]:["displayName","description"].filter(k=>Object.hasOwn(wanted,k)&&before[k]!==wanted[k]);
+  const fields=phase==="visibility"?[]:["displayName","description"].filter(k=>Object.hasOwn(wanted,k)&&root[k]!==wanted[k]);
   if(fields.length){
-    const res=await call(endpoint+"?updateMask="+encodeURIComponent(fields.join(",")),"PATCH",Object.fromEntries(fields.map(k=>[k,wanted[k]])));
+    const body=Object.fromEntries(fields.map(k=>[k,wanted[k]]));
+    const res=await call(patchPlace(placeEndpoint,body),"PATCH",body);
     if(!res.ok)throw Error("["+httpClass(res.status)+"] Experience metadata failed (HTTP "+res.status+")");
     let mismatch=fields;
     for(let n=0;n<5;n++){
       if(n)await wait(2000);
-      const updated=await readUniverse();
+      const updated=await readRoot();
       mismatch=fields.filter(k=>updated[k]!==wanted[k]);
       if(!mismatch.length)break;
     }
