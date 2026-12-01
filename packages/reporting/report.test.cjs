@@ -67,3 +67,10 @@ test("consumer can override a single layout without copying internal fragments",
  assert.equal(style.templates["execution/root.md"],"{{stage_title}}\n{{children}}");
  assert.match(style.templates["shared/components/root.md"],/Components/);
 });
+
+test("failure buttons are inline, unique and point to each actual failing job",()=>{
+ const out=render({roblox:{result:"failure"}},{jobs:{roblox:{links:[{label:"First",url:"https://example.com/"},{label:"Duplicate",url:"https://example.com/"}]}}},{...ctx,jobs:[{id:9,name:"roblox / experience",conclusion:"failure",steps:[{name:"verify metadata",conclusion:"failure"}]},{id:10,name:"roblox / model",conclusion:"failure",steps:[{name:"verify revision",conclusion:"failure"}]}]});
+ assert.match(out,/Failed steps:.*verify metadata.*verify revision/);
+ assert.doesNotMatch(out,/Duplicate/);
+ assert.match(out,/<\/a> <a href=/);
+});

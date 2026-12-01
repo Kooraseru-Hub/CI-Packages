@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const { prepare } = require("./announcement.cjs");
 const { upload } = require("./upload.cjs");
+const { digest } = require("./post.cjs");
 const ORIGIN = "https://devforum.roblox.com";
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 
@@ -33,15 +34,21 @@ async function saveDraft(plan, { key, client, request = fetch, render = async ra
   };
   const marker = "<!-- ci-release:" + plan.key + " -->";
   const current = await read();
+  const fingerprint = digest(plan.raw);
+  const stamp = /\n<!-- ci-draft:([a-f0-9]{64}):([a-f0-9]{64}) -->$/;
   if (current.data !== null) {
     check(current.data.action === "reply" && typeof current.data.reply === "string" &&
       current.data.reply.includes(marker), "An unrelated composer draft already exists; refusing to overwrite");
-    return {status:"existing", draftKey, sequence:current.sequence};
+    const previous = current.data.reply.match(stamp);
+    if (!previous) return {status:"existing-untracked", draftKey, sequence:current.sequence};
+    check(digest(current.data.reply.slice(0,previous.index))===previous[2], "Managed draft was manually changed; review before overwriting");
+    if(previous[1]===fingerprint)return {status:"unchanged",draftKey,sequence:current.sequence};
   }
-  const reply = await render(plan.raw, {key,client,request,upload});
-  check(typeof reply === "string" && reply.includes(marker), "Rendered reply lost its identity");
+  const rendered = await render(plan.raw, {key,client,request,upload});
+  const reply = rendered+"\n<!-- ci-draft:"+fingerprint+":"+digest(rendered)+" -->";
+  check(typeof rendered === "string" && rendered.includes(marker), "Rendered reply lost its identity");
   const latest = await read();
-  check(latest.data === null && latest.sequence === current.sequence, "Composer draft changed during preparation");
+  check(JSON.stringify(latest.data) === JSON.stringify(current.data) && latest.sequence === current.sequence, "Composer draft changed during preparation");
   const saved = await api("/drafts.json", {
     draft_key:draftKey, sequence:latest.sequence, force_save:false,
     data:JSON.stringify({reply,action:"reply",archetypeId:"regular",tags:[],composerTime:0,typingTime:0})
