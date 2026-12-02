@@ -69,15 +69,7 @@ jobs:
           $index = 0
           foreach ($root in $roots) {
             Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
-              Where-Object { $_.Name -match '(?i)install|bootstrap' -and $_.Extension -match '^\.(log|txt)
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: local-studio-smoke
-          path: build/studio-smoke/
-          if-no-files-found: ignore
-          retention-days: 7
- -and $_.Length -le 5242880 } |
+              Where-Object { $_.Name -match '(?i)install|bootstrap' -and $_.Extension -in '.log','.txt' -and $_.Length -le 5242880 } |
               Sort-Object LastWriteTime -Descending | Select-Object -First 5 | ForEach-Object {
                 $index++
                 Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $output "$index.log")
@@ -88,6 +80,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: local-studio-smoke
-          path: build/studio-smoke/result.log
+          path: build/studio-smoke/
           if-no-files-found: ignore
           retention-days: 7
