@@ -19,12 +19,12 @@ async function run({ executable, place, script, output, marker, timeoutMs = 1800
         const child = launch(path.resolve(executable), [
             "--task", "RunScript", "--localPlaceFile", path.resolve(place),
             "--runScriptFile", path.resolve(script), "--outputFile", log, "--quitAfterExecution",
-        ], { windowsHide: true, stdio: "ignore" });
+        ], { cwd: path.dirname(path.resolve(executable)), windowsHide: true, stdio: "ignore" });
         const timer = setTimeout(() => { child.kill(); reject(Error("Local Studio execution timed out")); }, timeoutMs);
         child.once("error", error => { clearTimeout(timer); reject(error); });
         child.once("close", (code, signal) => {
             clearTimeout(timer);
-            if (code !== 0 || signal) reject(Error("Local Studio exited unsuccessfully"));
+            if (code !== 0 || signal) reject(Error(`Local Studio exited unsuccessfully (code=${code}, signal=${signal})`));
             else resolve();
         });
     });
