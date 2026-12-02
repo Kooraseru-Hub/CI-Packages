@@ -14,6 +14,14 @@ function inspect(bytes, assetId, expectedName) {
     "Expected binary RBXM within the supported size limit");
   return {assetId,expectedName,sha256:createHash("sha256").update(bytes).digest("hex"),size:bytes.length};
 }
+// Only surface bounded, single-line structured API diagnostics, never raw responses.
+function diagnostic(payload,key) {
+  const entry=payload?.error??payload?.errors?.[0]??payload;
+  const parts=[entry?.code,entry?.status,entry?.message].filter(v=>typeof v==="string"||typeof v==="number");
+  const detail=parts.join(": ").replaceAll(key,"[redacted]")
+    .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g," ").replaceAll("::",": :").slice(0,400);
+  return detail?"; Roblox response: "+detail:"";
+}
 async function publish(bytes, {assetId,expectedName,key,confirm=false,request=fetch,wait=sleep,onOperation=()=>{}}={}) {
   const plan=inspect(bytes,assetId,expectedName);
   if (!confirm) return {...plan,rehearsal:true};
@@ -22,7 +30,13 @@ async function publish(bytes, {assetId,expectedName,key,confirm=false,request=fe
   async function api(route,method="GET",body) {
     const response=await request(ORIGIN+route,{method,headers,body,redirect:"error",credentials:"omit",
       cache:"no-store",signal:AbortSignal.timeout(60000)});
-    check(response.ok,"Roblox "+method+" failed (HTTP "+response.status+"); inspect the asset before retrying a write");
+    if(!response.ok){
+      const payload=await response.json().catch(()=>null);
+      const hint=response.status===403&&method==="PATCH"?
+        "; verify asset:write, creator restrictions and RBXM content update eligibility":"";
+      throw Error("Roblox "+method+" failed (HTTP "+response.status+")"+diagnostic(payload,key)+hint+
+        "; inspect the asset before retrying a write");
+    }
     return response.json();
   }
   const route="/assets/v1/assets/"+assetId;
@@ -30,7 +44,9 @@ async function publish(bytes, {assetId,expectedName,key,confirm=false,request=fe
   check(String(before.assetId)===assetId && before.assetType==="Model" && before.displayName===expectedName &&
     /^[1-9]\d*$/.test(String(before.revisionId)), "Existing asset identity, type, name or revision mismatch");
   const form=new FormData();
-  form.set("request",JSON.stringify({assetId,assetType:"Model"}));
+  // The content-only Update Asset example sends only the existing asset ID.
+  // Do not send assetType or other metadata; the GET above verifies identity.
+  form.set("request",JSON.stringify({assetId}));
   form.set("fileContent",new Blob([bytes],{type:"model/x-rbxm"}),"model.rbxm");
   // Never create a new asset or retry a possibly accepted PATCH.
   let operation=await api(route,"PATCH",form);
@@ -44,7 +60,7 @@ async function publish(bytes, {assetId,expectedName,key,confirm=false,request=fe
     check(operation.path===operationPath,"Unexpected operation identity");
   }
   check(operation.done===true && !operation.error && operation.response,
-    "Asset operation failed or unresolved; inspect the recorded operation before retrying");
+    "Asset operation failed or unresolved"+diagnostic(operation.error,key)+"; inspect the recorded operation before retrying");
   const result=operation.response;
   check(String(result.assetId)===assetId && result.assetType==="Model" &&
     /^[1-9]\d*$/.test(String(result.revisionId)) && BigInt(result.revisionId)>BigInt(before.revisionId),
