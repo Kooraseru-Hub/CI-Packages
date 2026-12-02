@@ -9,6 +9,7 @@ Independent, reusable CI operations for native GitHub Actions and local executio
 | [Documentation](packages/documentation/README.md) | Shared Astro renderer, generic parity comparison, and Cloudflare Pages preview lifecycle |
 | [DevForum](packages/devforum/README.md) | Native PNG uploads and public post verification |
 | [Roblox](packages/roblox/README.md) | Historical RBXM model generation |
+| [Benchmark](packages/benchmark/README.md) | Guarded Open Cloud sessions, verified measurement cache and heatmap primitives |
 
 Each package documents its inputs, runtime, authorization and tests. Publication defaults to a read-only rehearsal and requires explicit confirmation to write.
 

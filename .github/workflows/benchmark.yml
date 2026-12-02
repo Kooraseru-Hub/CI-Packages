@@ -1,0 +1,74 @@
+name: Caller-owned Roblox benchmark
+on:
+  workflow_call:
+    inputs:
+      universe-id:
+        description: Dedicated private experience ID
+        type: string
+        required: true
+      place-id:
+        description: Private root place ID
+        type: string
+        required: true
+      version-id:
+        description: Existing saved version with reviewed benchmark fixture installed
+        type: string
+        required: true
+      confirm-private-destination:
+        description: Confirm dedicated private place and reviewed workload execution
+        type: boolean
+        required: true
+    secrets:
+      roblox-api-key:
+        required: true
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: Execute caller-owned benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: caller-benchmark-${{ inputs.universe-id }}-${{ inputs.place-id }}
+      cancel-in-progress: false
+    steps:
+      - name: Verify private manual caller
+        env:
+          PRIVATE_CALLER: ${{ github.event.repository.private }}
+          EVENT: ${{ github.event_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CONSENT: ${{ inputs.confirm-private-destination }}
+        run: |
+          set -euo pipefail
+          test "$PRIVATE_CALLER" = true
+          test "$EVENT" = workflow_dispatch
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONSENT" = true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: benchmark-package
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Validate plan without credentials
+        run: node -e 'require("./benchmark-package/packages/benchmark/caller.cjs").plan(require("node:path").resolve("caller"))'
+      - name: Execute reviewed workloads with caller-owned credential
+        env:
+          ROBLOX_TEST_API_KEY: ${{ secrets.roblox-api-key }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ROBLOX_TEST_CONFIRM: private-dedicated
+          BENCHMARK_CALLER_PRIVATE: ${{ github.event.repository.private }}
+          BENCHMARK_UNIVERSE: ${{ inputs.universe-id }}
+          BENCHMARK_PLACE: ${{ inputs.place-id }}
+          BENCHMARK_VERSION: ${{ inputs.version-id }}
+          BENCHMARK_CALLER_ROOT: ${{ github.workspace }}/caller
+        run: node benchmark-package/packages/benchmark/caller.cjs

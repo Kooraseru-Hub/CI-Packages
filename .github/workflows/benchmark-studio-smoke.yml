@@ -1,0 +1,70 @@
+name: Local Studio benchmark diagnostic (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-studio:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Install official signed Studio build without account credentials
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'RobloxStudioInstaller.exe'
+          Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $installer -TimeoutSec 90
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Roblox Corporation') { throw 'Unexpected Studio installer signature' }
+          $process = Start-Process -FilePath $installer -PassThru
+          # The EXE appears before its dependencies have finished downloading.
+          if (-not $process.WaitForExit(360000)) {
+            Stop-Process -Id $process.Id -Force
+            throw 'Studio installer did not finish within the installation deadline'
+          }
+          Write-Host "Installer exited with code $($process.ExitCode)"
+          if ($process.ExitCode -ne 0) { throw 'Studio installer failed' }
+          $roots = @((Join-Path $env:LOCALAPPDATA 'Roblox'), (Join-Path ${env:ProgramFiles(x86)} 'Roblox'), (Join-Path $env:ProgramFiles 'Roblox')) | Select-Object -Unique
+          $studio = Get-ChildItem -Path ($roots | ForEach-Object { Join-Path $_ 'Versions' }) -Filter 'RobloxStudioBeta.exe' -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $studio) { throw 'Studio installation not detected' }
+          Write-Host "Studio located at $($studio.FullName)"
+          Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          $exeSignature = Get-AuthenticodeSignature $studio.FullName
+          if ($exeSignature.Status -ne 'Valid' -or $exeSignature.SignerCertificate.Subject -notmatch 'Roblox Corporation') { throw 'Unexpected Studio executable signature' }
+          "STUDIO_EXE=$($studio.FullName)" >> $env:GITHUB_ENV
+          Get-FileHash -Algorithm SHA256 $studio.FullName
+      - name: Run an unpublished local fixture
+        shell: pwsh
+        run: |
+          node packages/benchmark/studio.cjs "$env:STUDIO_EXE" packages/benchmark/fixtures/studio-smoke.rbxlx packages/benchmark/fixtures/studio-smoke.luau build/studio-smoke/result.log BENCHMARK_STUDIO_OK
+      - name: Collect Studio and installer diagnostic files
+        if: ${{ failure() }}
+        shell: pwsh
+        run: |
+          $output = 'build/studio-smoke/installer'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          $roots = @((Join-Path $env:LOCALAPPDATA 'Roblox/logs'), (Join-Path $env:LOCALAPPDATA 'Roblox/RobloxStudioInstaller'), (Join-Path $env:TEMP 'Roblox'), (Join-Path $env:ProgramData 'Roblox/logs'))
+          $index = 0
+          foreach ($root in $roots) {
+            Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Extension -in '.log','.txt' -and $_.Length -le 5242880 } |
+              Sort-Object LastWriteTime -Descending | Select-Object -First 10 | ForEach-Object {
+                $index++
+                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $output "$index.log")
+              }
+          }
+      - name: Retain local execution log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: local-studio-smoke
+          path: build/studio-smoke/
+          if-no-files-found: ignore
+          retention-days: 7

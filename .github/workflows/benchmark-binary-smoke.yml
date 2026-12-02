@@ -1,0 +1,48 @@
+name: Binary benchmark feasibility
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  binary-smoke:
+    if: >-
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      contains(github.event.pull_request.labels.*.name, 'benchmark-live')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)
+    environment: benchmark-binary-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: binary-smoke
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Verify mocked transport without secrets
+        run: node --test packages/benchmark/binary.test.cjs
+      - name: Execute one binary fixture with dedicated scoped credential
+        env:
+          ROBLOX_TEST_API_KEY: ${{ secrets.ROBLOX_BENCHMARK_SMOKE_KEY }}
+          BENCHMARK_UNIVERSE: ${{ vars.BENCHMARK_UNIVERSE }}
+          BENCHMARK_PLACE: ${{ vars.BENCHMARK_PLACE }}
+          BENCHMARK_VERSION: ${{ vars.BENCHMARK_VERSION }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ROBLOX_TEST_CONFIRM: private-dedicated
+          BENCHMARK_REVIEWED_SMOKE: 'true'
+          BENCHMARK_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BENCHMARK_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: node packages/benchmark/binary-smoke.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: binary-benchmark-receipt
+          path: build/binary-smoke/receipt.json
+          if-no-files-found: error
+          retention-days: 7
