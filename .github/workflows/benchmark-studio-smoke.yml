@@ -1,0 +1,52 @@
+name: Local Studio benchmark feasibility
+on:
+  pull_request:
+    paths:
+      - 'packages/benchmark/**'
+      - '.github/workflows/benchmark-studio-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-studio:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Install official signed Studio build without account credentials
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'RobloxStudioInstaller.exe'
+          Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $installer -TimeoutSec 90
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Roblox Corporation') { throw 'Unexpected Studio installer signature' }
+          $process = Start-Process -FilePath $installer -PassThru
+          $deadline = (Get-Date).AddMinutes(4)
+          $studio = $null
+          do {
+            Start-Sleep -Seconds 5
+            $studio = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Roblox/Versions') -Filter 'RobloxStudioBeta.exe' -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          } until ($studio -or (Get-Date) -ge $deadline)
+          if (-not $studio) { throw 'Studio installation did not yield an executable' }
+          $exeSignature = Get-AuthenticodeSignature $studio.FullName
+          if ($exeSignature.Status -ne 'Valid' -or $exeSignature.SignerCertificate.Subject -notmatch 'Roblox Corporation') { throw 'Unexpected Studio executable signature' }
+          "STUDIO_EXE=$($studio.FullName)" >> $env:GITHUB_ENV
+          Get-FileHash -Algorithm SHA256 $studio.FullName
+      - name: Run an unpublished local fixture
+        shell: pwsh
+        run: |
+          node packages/benchmark/studio.cjs "$env:STUDIO_EXE" packages/benchmark/fixtures/studio-smoke.rbxlx packages/benchmark/fixtures/studio-smoke.luau build/studio-smoke/result.log BENCHMARK_STUDIO_OK
+      - name: Retain local execution log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: local-studio-smoke
+          path: build/studio-smoke/result.log
+          if-no-files-found: ignore
+          retention-days: 7

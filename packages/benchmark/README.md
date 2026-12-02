@@ -129,3 +129,9 @@ without saved-place uploads (see Roblox/open-cloud-execution-binary-payloads-exa
 Signed upload URLs, payload lifetime, fixture semantics and versioned task
 behavior need live validation before enabling that mode. Never forward API keys
 to signed upload URLs. It is deliberately not enabled by this PR.
+
+## Local PR execution (feasibility gate)
+
+For pre-merge benchmarks, use a local place file and Studio's documented RunScript CLI rather than publishing a saved place or Creator Store asset. The local runner uses no Roblox or storage credentials and requires an explicit completion marker. Its measurements must identify the Studio build and runner and must not be mixed with Open Cloud samples. No claim of universal moderation immunity is made; the objective is to eliminate asset/place submission from this testing path.
+
+The Local Studio benchmark feasibility workflow exercises a signed Roblox installer on an ephemeral GitHub-hosted Windows runner, followed by a small unpublished local-place benchmark. Login-free Studio execution on this host is not assumed to work until the smoke job succeeds. Do not fall back to account cookies, public PR secrets, or saved uploads when the smoke test fails. Persistent self-hosted machines are not appropriate for arbitrary public PR code. Consumer migration and result publication are gated on a successful live probe.
