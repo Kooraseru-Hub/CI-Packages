@@ -63,8 +63,8 @@ API-key/HttpService endpoints, not OAuth 2.0. See
 https://create.roblox.com/docs/cloud/reference/features/luau-execution and
 https://create.roblox.com/docs/cloud/auth/oauth2-reference.
 A listed permission scope is not proof that a third-party app can authorize it.
-No public submission endpoint, OAuth credential ingestion, or external execution
-mode is enabled here.
+No public submission endpoint or OAuth credential ingestion is enabled here.
+The separate caller-owned reusable workflow below uses the caller's own API key.
 
 If supported in the future, use an independently hosted confidential broker
 with authorization code + PKCE/state, resource binding verified against Roblox,
@@ -76,5 +76,56 @@ Do not use organization credentials to act on a submitter's place. Prefer
 execution against an existing version with in-memory fixture injection if
 supported, never upload over a user's existing place or call SavePlaceAsync.
 Roblox-side task/log retention is outside our control; do not promise deletion.
-Until then, a local runner using the creator's own restricted short-lived API
-key is the safer alternative (not implemented by this trusted CI entry point).
+## Caller-owned reusable workflow (initial implementation)
+
+Users run the public reusable workflow from their own PRIVATE GitHub repository,
+on a manual dispatch of its default branch. They create a scoped expiring
+Roblox API key in their own GitHub Actions secrets, never in a dispatch input.
+They manually install reviewed fixtures in a dedicated private root place and
+provide its existing saved version. This mode cannot upload saved versions.
+Each dispatch runs once; rerunning the same workflow attempt is rejected.
+A new dispatch is explicit authorization for a new run.
+
+The caller's repository contains benchmark-plan.json:
+
+    {"version":1,"tasks":[{"name":"probe","script":"benchmark/probe.luau"}]}
+
+Each reviewed Luau script prints one or more structured numeric observations,
+e.g. print('BENCHMARK_RESULT {"metric":"encode","value":12,"unit":"ns/op"}').
+Only validated metric identifiers, finite values and known units enter the
+private caller's GitHub job summary; arbitrary remote log text is not printed.
+This is not an untrusted-script sandbox: the caller must review their own
+Luau and use a disposable experience with no production data or services.
+
+Example caller workflow (replace PINNED_COMMIT with the reviewed full SHA):
+
+    name: Benchmark
+    on:
+      workflow_dispatch:
+    jobs:
+      measure:
+        uses: Kooraseru-Hub/CI-Packages/.github/workflows/benchmark.yml@PINNED_COMMIT
+        with:
+          universe-id: "123"
+          place-id: "456"
+          version-id: "1"
+          confirm-private-destination: true
+        secrets:
+          roblox-api-key: ${{ secrets.ROBLOX_API_KEY }}
+
+No organization secret, central job, cache, artifact upload, repository write
+or third-party credential store is involved. GitHub retains its own caller-side
+job summary and workflow records; Roblox retains execution records according
+to its policy. The key remains in the caller's GitHub secret store until they
+remove it; the workflow does not have permission to delete it. Automatic
+masking is defense in depth, not a substitute for never printing credentials.
+The caller must revoke/delete their key when finished.
+
+The next step for turnkey Networker/Registry comparisons is packaging their
+reviewed fixtures and adapting their result protocols, not accepting arbitrary
+keys in our repository. Roblox's documented binary input feature can provide
+RBXM fixtures in memory through SerializationService:DeserializeInstancesAsync
+without saved-place uploads (see Roblox/open-cloud-execution-binary-payloads-example).
+Signed upload URLs, payload lifetime, fixture semantics and versioned task
+behavior need live validation before enabling that mode. Never forward API keys
+to signed upload URLs. It is deliberately not enabled by this PR.

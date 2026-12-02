@@ -11,15 +11,21 @@ function trusted(env) {
         Boolean(env.CI_DEFAULT_BRANCH) && env.GITHUB_REF==="refs/heads/"+env.CI_DEFAULT_BRANCH &&
         sha(env.GITHUB_SHA) && env.ROBLOX_TEST_CONFIRM==="private-dedicated";
 }
+function trustedCaller(env) {
+    return trusted(env) && env.GITHUB_EVENT_NAME==="workflow_dispatch" &&
+        env.BENCHMARK_CALLER_PRIVATE==="true" && env.GITHUB_RUN_ATTEMPT==="1";
+}
 // Only trusted consumer-owned fixture and workload code can enter this API.
 // No arbitrary external scripts, OAuth grants or production destinations.
-async function open({env=process.env,destination,maxTasks=64,maxUploads=2,timeoutMs=45*60000,taskTimeoutMs=330000,spacingMs=15000,fetchImpl=fetch,wait=sleep,now=Date.now}={}) {
-    if(!trusted(env)||!env.ROBLOX_TEST_API_KEY) throw Error("Confirmed accepted-source benchmark required");
+async function open({env=process.env,destination,maxTasks=64,maxUploads=2,timeoutMs=45*60000,taskTimeoutMs=330000,spacingMs=15000,fetchImpl=fetch,wait=sleep,now=Date.now,existingVersion}={}) {
+    const external=existingVersion!==undefined;
+    if(!(external?trustedCaller(env):trusted(env))||!env.ROBLOX_TEST_API_KEY) throw Error("Confirmed accepted-source benchmark required");
     const {universeId,placeId}=destination||{};
+    if(external&&!id(existingVersion)) throw Error("Invalid existing version");
     if(!id(universeId)||!id(placeId)||!integer(maxTasks,1,100)||!integer(maxUploads,1,4)||
         !integer(timeoutMs,1000,55*60000)||!integer(taskTimeoutMs,1000,360000)) throw Error("Invalid benchmark session configuration");
     const start=now(), deadline=start+timeoutMs, key=env.ROBLOX_TEST_API_KEY;
-    const request=createRequest({key,fetchImpl,wait,now,spacingMs,deadline});
+    const request=createRequest({key,fetchImpl,wait,now,spacingMs,deadline,...(external?{log:()=>{}}:{})});
     const base="universes/"+universeId, root=base+"/places/"+placeId;
     async function verify() {
         const info=await request("/cloud/v2/"+base), place=await request("/cloud/v2/"+root);
@@ -28,7 +34,7 @@ async function open({env=process.env,destination,maxTasks=64,maxUploads=2,timeou
     }
     await verify();
     let uploads=0,tasks=0,busy=false,failed=false;
-    const versions=new Set();
+    const versions=new Set(external?[existingVersion]:[]);
     async function exclusive(fn) {
         if(busy||failed) throw Error("Benchmark session busy or failed");
         busy=true;
@@ -36,6 +42,7 @@ async function open({env=process.env,destination,maxTasks=64,maxUploads=2,timeou
     }
     async function upload(bytes) {
         return exclusive(async()=>{
+            if(external) throw Error("Caller-owned mode cannot upload saved versions");
             if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>64*1024*1024) throw Error("Invalid benchmark fixture");
             if(uploads>=maxUploads) throw Error("Benchmark upload budget exhausted");
             // Recheck privacy before each durable write, not just at startup.
@@ -62,8 +69,10 @@ async function open({env=process.env,destination,maxTasks=64,maxUploads=2,timeou
             while(task.state!=="COMPLETE") {
                 if(!["PENDING","PROCESSING","QUEUED"].includes(task.state)) {
                     // Diagnostics are private CI output, not public-submission results.
-                    try { for(const line of diagnosticLines(await readLogs(request,endpoint))) console.error(line.replaceAll(key,"[redacted]")); }
-                    catch { console.error("Roblox benchmark log retrieval failed"); }
+                    if(!external) {
+                        try { for(const line of diagnosticLines(await readLogs(request,endpoint))) console.error(line.replaceAll(key,"[redacted]")); }
+                        catch { console.error("Roblox benchmark log retrieval failed"); }
+                    }
                     throw Error("Roblox benchmark task failed");
                 }
                 if(now()+3000>=taskDeadline) throw Error("Roblox benchmark task exceeded polling deadline");
@@ -74,6 +83,6 @@ async function open({env=process.env,destination,maxTasks=64,maxUploads=2,timeou
             return readLogs(request,endpoint);
         });
     }
-    return Object.freeze({upload,runTask,statistics:()=>({uploads,tasks}),started:new Date(start).toISOString()});
+    return Object.freeze({...(external?{}:{upload}),runTask,statistics:()=>({uploads,tasks}),started:new Date(start).toISOString()});
 }
-module.exports={open,trusted};
+module.exports={open,trusted,trustedCaller};

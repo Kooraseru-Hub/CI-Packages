@@ -43,3 +43,11 @@ test("polling deadline bounds a task and poisons the session",async()=>{
  await assert.rejects(s.runTask(v,"return 1"),/deadline/);
  await assert.rejects(s.runTask(v,"return 1"),/failed/);
 });
+
+test("caller existing-version mode never exposes saved-place uploads",async()=>{
+ const f=fixture({env:{...env,GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_RUN_ATTEMPT:"1",BENCHMARK_CALLER_PRIVATE:"true"},existingVersion:"3"});
+ const s=await open(f.opts);
+ assert.equal(s.upload,undefined);
+ assert.deepEqual(await s.runTask("3","return 1"),["RESULT 1"]);
+ assert.equal(f.calls.filter(([p,m])=>p.startsWith("/universes/v1/")&&m==="POST").length,0);
+});
