@@ -1,5 +1,5 @@
 'use strict';
-// An idempotent GitHub Actions bot comment on the PR Conversation tab.
+// An idempotent, authenticated bot comment on the PR Conversation tab.
 // Never post a preview link until Cloudflare returns successful deployment.
 // Never edit comments by other authors, even if they copy the marker.
 const { api } = require('./github.cjs');
@@ -45,43 +45,62 @@ function bodyFor(config, candidate, closed) {
   ].join('\n');
 }
 
-function owned(comment) {
-  return comment && Number.isSafeInteger(comment.id) &&
-    (comment.user?.id === botId || comment.user?.login === 'github-actions[bot]') &&
-    typeof comment.body === 'string' && comment.body.includes(marker);
+function owned(comment, slug = "") {
+  if (!comment || !Number.isSafeInteger(comment.id) ||
+      typeof comment.body !== "string" || !comment.body.includes(marker)) return false;
+  if (!slug) return comment.user?.id === botId;
+  return /^[a-z0-9][a-z0-9-]*$/i.test(slug) &&
+    comment.user?.login?.toLowerCase() === (slug + "[bot]").toLowerCase() &&
+    comment.user?.type === "Bot";
 }
 
-async function findOwned(config, candidate, env, request) {
+async function findComments(config, candidate, env, request) {
+  const slug = env.PREVIEW_APP_SLUG || "";
+  if (slug && !/^[a-z0-9][a-z0-9-]*$/i.test(slug)) throw new Error("Invalid preview App identity");
   const url = '/repos/' + config.repo + '/issues/' + candidate.number + '/comments';
+  let current = null, legacy = null;
   for (let page = 1; page <= 20; page++) {
     const result = await request('GET', url + '?per_page=100&page=' + page,
       env.GH_TOKEN, undefined, env);
     if (!Array.isArray(result)) throw new Error('Invalid PR comments API response');
-    const existing = result.find(owned);
-    if (existing) return existing;
-    if (result.length < 100) return null;
+    current ||= result.find(comment => owned(comment, slug)) || null;
+    if (slug) legacy ||= result.find(comment => owned(comment)) || null;
+    if (result.length < 100 || (current && (!slug || legacy))) return { current, legacy };
   }
   throw new Error('PR has too many comments to safely find the existing preview note');
 }
 
+async function findOwned(config, candidate, env, request) {
+  const { current, legacy } = await findComments(config, candidate, env, request);
+  return current || legacy;
+}
+
 async function syncComment(config, candidate, env = process.env, closed = false, request = api) {
-  if (candidate.type !== 'pr') return null; // Branch previews have no PR thread.
+  if (candidate.type !== 'pr') return null;
   if (!env.GH_TOKEN) throw new Error('Missing GitHub PR comment token');
+  const slug = env.PREVIEW_APP_SLUG || "";
   const body = bodyFor(config, candidate, closed);
-  const previous = await findOwned(config, candidate, env, request);
-  if (previous && previous.body === body) return { id: previous.id, action: 'unchanged' };
-  if (previous) {
-    await request('PATCH', '/repos/' + config.repo + '/issues/comments/' + previous.id,
+  const { current, legacy } = await findComments(config, candidate, env, request);
+  if (legacy && !env.GH_LEGACY_TOKEN) throw new Error("Missing legacy bot token for preview comment migration");
+  let result;
+  if (current) {
+    const changed = current.body !== body;
+    if (changed) await request('PATCH', '/repos/' + config.repo + '/issues/comments/' + current.id,
       env.GH_TOKEN, { body }, env);
-    return { id: previous.id, action: 'updated' };
+    result = { id: current.id, action: changed ? 'updated' : 'unchanged' };
+  } else {
+    if (closed && !legacy) return null;
+    const created = await request('POST', '/repos/' + config.repo + '/issues/' + candidate.number + '/comments',
+      env.GH_TOKEN, { body }, env);
+    if (!Number.isSafeInteger(created?.id) || (slug && !owned(created, slug)))
+      throw new Error('GitHub did not confirm the expected preview comment author');
+    result = { id: created.id, action: 'created' };
   }
-  if (closed) return null; // Don't post a new comment merely to announce removal.
-  const created = await request('POST',
-    '/repos/' + config.repo + '/issues/' + candidate.number + '/comments',
-    env.GH_TOKEN, { body }, env);
-  if (!Number.isSafeInteger(created?.id))
-    throw new Error('GitHub did not return a preview comment ID');
-  return { id: created.id, action: 'created' };
+  // GitHub comments cannot change authors. Remove only the verified legacy
+  // automation note, after the replacement has successfully been written.
+  if (legacy) await request('DELETE', '/repos/' + config.repo + '/issues/comments/' + legacy.id,
+    env.GH_LEGACY_TOKEN, undefined, env);
+  return result;
 }
 
 module.exports = { marker, bodyFor, owned, findOwned, syncComment };

@@ -325,3 +325,31 @@ test('trusted lookup discovers shared hostname and static output is rewritten wi
  assert.throws(()=>bodyFor(c,{...candidate,alias:'r456-pr-50'},false),/identity/);
  await assert.rejects(pruneRetired(c,{...candidate,alias:'r456-pr-50',remove:true},{},async()=>{throw Error('Unexpected request')}),/namespace/);
 });
+
+
+test('App-authored preview migrates only the verified legacy bot note', async () => {
+  const c = config(), candidate = { ...target('pr:52', c), sha: 'a'.repeat(40) };
+  const env = { GH_TOKEN: 'app', GH_LEGACY_TOKEN: 'legacy', PREVIEW_APP_SLUG: 'kooraseru-hub' };
+  const comments = [
+    {id: 1, user:{id: 41898282}, body:marker},
+    {id: 2, user:{login:'kooraseru-hub[bot]',type:'User'}, body:marker},
+  ];
+  const writes = [];
+  const request = async (method, resource, token, body) => {
+    if (method === 'GET') return comments.slice();
+    writes.push([method, token]);
+    if (method === 'POST') {
+      const result={id:3,user:{login:'kooraseru-hub[bot]',type:'Bot'},body:body.body};
+      comments.push(result);
+      return result;
+    }
+    if (method === 'DELETE') {assert.match(resource,/comments\/1$/);comments.splice(0,1);return null;}
+    if (method === 'PATCH') {assert.match(resource,/comments\/3$/);comments.find(x=>x.id===3).body=body.body;return {};}
+    throw new Error('Unexpected request');
+  };
+  await syncComment(c,candidate,env,false,request);
+  await syncComment(c,candidate,env,false,request);
+  await syncComment(c,{...candidate,sha:'b'.repeat(40)},env,false,request);
+  assert.deepEqual(writes,[['POST','app'],['DELETE','legacy'],['PATCH','app']]);
+  assert.ok(comments.some(x=>x.id===2));
+});
