@@ -14,7 +14,7 @@ function fixture({wrong=false,fail=false}={}){
    assert.equal(options.redirect,"error");calls.push([u.pathname,options.method]);
    if(u.pathname===route&&options.method==="GET")return Response.json(wrong?{...prior,assetType:"Plugin"}:prior);
    if(u.pathname===route&&options.method==="PATCH"){
-     assert.deepEqual(JSON.parse(options.body.get("request")),{assetId:"123",assetType:"Model"});
+     assert.deepEqual(JSON.parse(options.body.get("request")),{assetId:"123"});
      assert.equal(options.body.get("fileContent").type,"model/x-rbxm");
      assert.deepEqual(Buffer.from(await options.body.get("fileContent").arrayBuffer()),bytes);
      return Response.json({path:"operations/op",done:false});
@@ -43,4 +43,30 @@ test("mismatched asset fails closed; rejected operation is not retried",async()=
  assert.equal(wrong.calls.length,1);
  const f=fixture({fail:true});await assert.rejects(publish(bytes,{...opts,request:f.request}),/unresolved/);
  assert.equal(f.calls.filter(c=>c[1]==="PATCH").length,1);
+});
+
+test("403 diagnostics redact the API key, avoid workflow commands and never retry",async()=>{
+ const calls=[];
+ const request=async(url,options)=>{
+   calls.push(options.method);
+   if(options.method==="GET")return Response.json(prior);
+   return Response.json({errors:[{code:"PERMISSION_DENIED",message:"asset write required; secret-key\n::error::injected"}]},{status:403});
+ };
+ await assert.rejects(publish(bytes,{...opts,key:"secret-key",request}),error=>{
+   assert.match(error.message,/HTTP 403/);
+   assert.match(error.message,/PERMISSION_DENIED/);
+   assert.match(error.message,/asset write required/);
+   assert.match(error.message,/\[redacted\]/);
+   assert.doesNotMatch(error.message,/secret-key|\n|::/);
+   return true;
+ });
+ assert.deepEqual(calls,["GET","PATCH"]);
+});
+test("non-JSON error retains status and does not retry",async()=>{
+ const calls=[];
+ await assert.rejects(publish(bytes,{...opts,request:async(url,options)=>{
+   calls.push(options.method);
+   return options.method==="GET"?Response.json(prior):new Response("gateway error",{status:502});
+ }}),/HTTP 502/);
+ assert.deepEqual(calls,["GET","PATCH"]);
 });
