@@ -1,9 +1,5 @@
-name: Local Studio benchmark feasibility
+name: Local Studio benchmark diagnostic (manual)
 on:
-  pull_request:
-    paths:
-      - 'packages/benchmark/**'
-      - '.github/workflows/benchmark-studio-smoke.yml'
   workflow_dispatch:
 permissions:
   contents: read
