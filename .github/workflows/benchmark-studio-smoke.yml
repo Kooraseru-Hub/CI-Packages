@@ -10,7 +10,7 @@ permissions:
 jobs:
   local-studio:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,13 +27,30 @@ jobs:
           $signature = Get-AuthenticodeSignature $installer
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Roblox Corporation') { throw 'Unexpected Studio installer signature' }
           $process = Start-Process -FilePath $installer -PassThru
-          $deadline = (Get-Date).AddMinutes(4)
+          $roots = @((Join-Path $env:LOCALAPPDATA 'Roblox'), (Join-Path ${env:ProgramFiles(x86)} 'Roblox'), (Join-Path $env:ProgramFiles 'Roblox')) | Select-Object -Unique
+          Write-Host ('Searching install roots: ' + ($roots -join '; '))
+          $deadline = (Get-Date).AddMinutes(5)
           $studio = $null
           do {
             Start-Sleep -Seconds 5
-            $studio = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Roblox/Versions') -Filter 'RobloxStudioBeta.exe' -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $studio = Get-ChildItem -Path ($roots | ForEach-Object { Join-Path $_ 'Versions' }) -Filter 'RobloxStudioBeta.exe' -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $process.Refresh()
+            if ($process.HasExited -and -not $reportedExit) {
+              Write-Host "Installer exited with code $($process.ExitCode)"
+              $reportedExit = $true
+            }
           } until ($studio -or (Get-Date) -ge $deadline)
-          if (-not $studio) { throw 'Studio installation did not yield an executable' }
+          if (-not $studio) {
+            Get-Process -Name 'Roblox*' -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,SessionId | Format-Table
+            foreach ($root in $roots) {
+              if (Test-Path $root) { Get-ChildItem $root -Force | Select-Object Name,LastWriteTime | Format-Table }
+            }
+            throw 'Studio installation not detected in per-user or machine install roots'
+          }
+          Write-Host "Studio located at $($studio.FullName)"
+          # The installer may launch an interactive Studio instance. Close it on this disposable runner.
+          Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Stop-Process -Force
+
           $exeSignature = Get-AuthenticodeSignature $studio.FullName
           if ($exeSignature.Status -ne 'Valid' -or $exeSignature.SignerCertificate.Subject -notmatch 'Roblox Corporation') { throw 'Unexpected Studio executable signature' }
           "STUDIO_EXE=$($studio.FullName)" >> $env:GITHUB_ENV
@@ -42,6 +59,30 @@ jobs:
         shell: pwsh
         run: |
           node packages/benchmark/studio.cjs "$env:STUDIO_EXE" packages/benchmark/fixtures/studio-smoke.rbxlx packages/benchmark/fixtures/studio-smoke.luau build/studio-smoke/result.log BENCHMARK_STUDIO_OK
+      - name: Collect installer diagnostic files
+        if: ${{ failure() }}
+        shell: pwsh
+        run: |
+          $output = 'build/studio-smoke/installer'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          $roots = @((Join-Path $env:LOCALAPPDATA 'Roblox/logs'), (Join-Path $env:TEMP 'Roblox'), (Join-Path $env:ProgramData 'Roblox/logs'))
+          $index = 0
+          foreach ($root in $roots) {
+            Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match '(?i)install|bootstrap' -and $_.Extension -match '^\.(log|txt)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: local-studio-smoke
+          path: build/studio-smoke/
+          if-no-files-found: ignore
+          retention-days: 7
+ -and $_.Length -le 5242880 } |
+              Sort-Object LastWriteTime -Descending | Select-Object -First 5 | ForEach-Object {
+                $index++
+                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $output "$index.log")
+              }
+          }
       - name: Retain local execution log
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
