@@ -1,7 +1,7 @@
 "use strict";
 const {setTimeout:sleep}=require("node:timers/promises");
 const {createRequest}=require("./cloud-request.cjs");
-const {readLogs}=require("./task-logs.cjs");
+const {readLogs,diagnosticLines}=require("./task-logs.cjs");
 const id=v=>typeof v==="string"&&/^[1-9]\d{0,19}$/.test(v);
 const sha=v=>typeof v==="string"&&/^[a-f0-9]{40}$/.test(v);
 const integer=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
@@ -60,7 +60,12 @@ async function open({env=process.env,destination,maxTasks=64,maxUploads=2,timeou
             const endpoint="/cloud/v2/"+task.path;
             const taskDeadline=Math.min(deadline,now()+taskTimeoutMs);
             while(task.state!=="COMPLETE") {
-                if(!["PENDING","PROCESSING","QUEUED"].includes(task.state)) throw Error("Roblox benchmark task failed");
+                if(!["PENDING","PROCESSING","QUEUED"].includes(task.state)) {
+                    // Diagnostics are private CI output, not public-submission results.
+                    try { for(const line of diagnosticLines(await readLogs(request,endpoint))) console.error(line.replaceAll(key,"[redacted]")); }
+                    catch { console.error("Roblox benchmark log retrieval failed"); }
+                    throw Error("Roblox benchmark task failed");
+                }
                 if(now()+3000>=taskDeadline) throw Error("Roblox benchmark task exceeded polling deadline");
                 await wait(3000);
                 task=await request(endpoint);
