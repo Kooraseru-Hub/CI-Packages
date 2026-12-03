@@ -74,3 +74,11 @@ test("failure buttons are inline, unique and point to each actual failing job",(
  assert.doesNotMatch(out,/Duplicate/);
  assert.match(out,/<\/a> <a href=/);
 });
+
+test("an unexplained skipped job never renders a green completed report",()=>{
+ const out=render({build:{result:"success"},publish:{result:"skipped"}},{},ctx);
+ assert.match(out,/<strong>Incomplete<\/strong>/);
+ assert.match(out,/Unexpected skip/);
+ assert.doesNotMatch(out,/<strong>Completed<\/strong>/);
+ assert.match(render({build:{result:"success"},publish:{result:"skipped"}},{jobs:{publish:{skip:"Unselected manual target"}}},ctx),/<strong>Completed<\/strong>/);
+});

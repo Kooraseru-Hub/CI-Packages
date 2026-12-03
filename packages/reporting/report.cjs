@@ -53,13 +53,14 @@ function render(needs,config,{server="https://github.com",repository,runId,attem
   if(!/^[\w-]+$/.test(id)||!results.has(v.result))throw Error("Invalid job result");
   counts[v.result]++;
  }
- const outcome=counts.failure?"Failed":counts.cancelled?"Cancelled":counts.success?"Completed":"No jobs executed";
+ const unexpected=entries.filter(([id,v])=>v.result==="skipped"&&!config.jobs?.[id]?.skip&&!(config.jobs?.[id]?.dependsOn||[]).some(k=>needs[k]&&["failure","cancelled","skipped"].includes(needs[k].result)));
+ const outcome=counts.failure?"Failed":counts.cancelled?"Cancelled":unexpected.length?"Incomplete":counts.success?"Completed":"No jobs executed";
  const style=presentation,makeBadge=(label,color,icon,href)=>badge(label,color,icon,href,style);
  const template=(name,values)=>fill(style.templates[name],values).trimEnd();
  const symbols={success:makeBadge("Passed","success"),failure:makeBadge("Failed","failure"),skipped:makeBadge("Skipped","neutral"),cancelled:makeBadge("Cancelled","neutral")};
  const h=style.header;
  const runner={Linux:["ubuntu-latest",h.runner_ubuntu,"ubuntu"],Windows:["windows-latest",h.runner_windows,"windows"],macOS:["macos-latest",h.runner_macos,"apple"]}[runnerOS]||["runner unknown",h.runner_other,"lu:Server"];
- const dot=counts.failure?h.failure_dot:counts.cancelled||!counts.success?h.neutral_dot:h.success_dot;
+ const dot=counts.failure||unexpected.length?h.failure_dot:counts.cancelled||!counts.success?h.neutral_dot:h.success_dot;
  const headerBadges=[header("",...runner),header("CI",outcome.toLowerCase(),h.status_background,"ri:FaCircle",dot,10),header("artifacts",artifactCount,h.artifacts_background,"lu:Package")].join("&nbsp;&nbsp;");
  const urls={run_url:base,repository_url:server+"/"+repository,execution_url:base};
  const button=name=>{const b=style.buttons[name];return makeBadge(b.label,b.color,b.logo,urls[b.target]);};
@@ -73,13 +74,13 @@ function render(needs,config,{server="https://github.com",repository,runId,attem
   const failed=related.filter(j=>j.conclusion==="failure");
   const detail=failed.flatMap(j=>(j.steps||[]).filter(s=>s.conclusion==="failure").map(s=>safe(j.name+": "+s.name)));
   const blocked=(spec.dependsOn||[]).filter(k=>needs[k]&&["failure","cancelled","skipped"].includes(needs[k].result));
-  const explanation=v.result==="skipped"?(blocked.length?"Prerequisite did not complete: "+blocked.map(safe).join(", "):safe(spec.skip||"Not selected or job condition false")):detail.join("; ");
+  const explanation=v.result==="skipped"?(blocked.length?"Prerequisite did not complete: "+blocked.map(safe).join(", "):safe(spec.skip||"Unexpected skip: required execution not established")):detail.join("; ");
   const target=(failed[0]||related[0])?.id;
   const group=spec.group||"Execution";
   const rows=groups.get(group)||[];
   rows.push(template("shared/components/component/root.md",{name:attr(spec.label||id),status_marker:symbols[v.result],details_links:(Number.isSafeInteger(target)?makeBadge("Job logs","info","githubactions",base+"/job/"+target)+" ":"")+(explanation||"—")}));
   groups.set(group,rows);
-  if(v.result==="failure"||v.result==="cancelled"){
+  if(v.result==="failure"||v.result==="cancelled"||unexpected.some(([key])=>key===id)){
    actions.push("### "+safe(spec.label||id),"",safe(spec[v.result]||"Inspect the failed job logs, correct the cause, then rerun the appropriate operation."),"");
    const links=new Map();
    for(const a of spec.links||[])if(!links.has(a.url))links.set(a.url,makeBadge(a.label,"info","lu:ExternalLink",a.url));
