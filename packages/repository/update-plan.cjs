@@ -19,7 +19,9 @@ function plan({previous,next,consumer,files}){
  return {previous,next,consumer,branch,files};
 }
 function prepare({directory,upstream,next,consumer,git,regenerate}){
- const read=()=>JSON.parse(fs.readFileSync(path.join(directory,"config/template.json"),"utf8"));
+ const file=path.join(directory,"config/template.json");
+ if(!fs.lstatSync(file).isFile()||fs.realpathSync(file)!==file)throw Error("Template identity must be a regular consumer-owned file");
+ const read=()=>JSON.parse(fs.readFileSync(file,"utf8"));
  const cfg=config(read(),upstream);
  if(!sha.test(next)||!sha.test(consumer))throw Error("Invalid update identity");
  if(git(["rev-parse","HEAD"]).trim()!==consumer||git(["status","--porcelain"]).trim())throw Error("Consumer checkout is not clean and revision bound");
