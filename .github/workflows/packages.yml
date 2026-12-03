@@ -8,39 +8,9 @@ permissions:
   contents: read
 jobs:
   workflow-lock:
-    name: verify every workflow lock
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: install digest-pinned official lock generator
-        run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --location --max-time 90 https://github.com/github/gh-actions-lock/releases/download/v0.4.1/linux-amd64 -o "$RUNNER_TEMP/actions-lock"
-          printf '%s  %s\n' '39deb2fe714dbf74b073d8245fc7f3d50cd0eee18d5c0900e9e849ae933ae17e' "$RUNNER_TEMP/actions-lock" | sha256sum --check
-          chmod +x "$RUNNER_TEMP/actions-lock"
-      - name: verify all workflows online
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test -f .github/workflows/actions.lock
-          "$RUNNER_TEMP/actions-lock" --verify-local
-          "$RUNNER_TEMP/actions-lock" --verify --no-narrow
-      - name: emit generated correction for review
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/actions-lock" --no-narrow
-          echo 'BEGIN GENERATED ACTION LOCK'
-          cat .github/workflows/actions.lock
-          echo 'END GENERATED ACTION LOCK'
-          git diff -- .github/workflows
+    uses: Kooraseru-Hub/.github/.github/workflows/lock-review.yml@aa29c75e6d52fd6a75e7fc79b9d98e2f2d585ae8
+    permissions:
+      contents: read
   releases:
     needs: workflow-lock
     name: Release packages
@@ -54,10 +24,19 @@ jobs:
         with:
           node-version: '24'
       - run: node --test packages/releases/*.test.mjs
-      - name: Exercise the composite action
+      - name: Stage a release and real asset for rehearsal
         run: |
           mkdir -p build/releases
-          printf '%s\n' '{"onExisting":"skip","releases":[]}' > build/releases/index.json
+          printf '%s\n' 'Candidate release notes' > build/releases/notes.md
+          printf '%s\n' 'Candidate release asset' > build/releases/asset.txt
+          digest=$(sha256sum build/releases/asset.txt | cut -d ' ' -f 1)
+          jq -n --arg sha "$GITHUB_SHA" --arg digest "sha256:$digest" '{
+            onExisting: "skip",
+            releases: [{
+              tag: "0.0.0-rehearsal", commit: $sha, prerelease: true, notes: "notes.md",
+              assets: [{name: "asset.txt", path: "build/releases/asset.txt", digest: $digest}]
+            }]
+          }' > build/releases/index.json
       - uses: ./packages/releases/verify
         with:
           index: build/releases/index.json
@@ -242,4 +221,4 @@ jobs:
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'length == 10 and all(.[]; .result == "success")' <<< "$RESULTS"
+        run: jq -e 'keys == ["benchmark", "devforum", "documentation", "releases", "reporting", "repository", "roblox", "state", "storage", "workflow-lock"] and all(.[]; .result == "success") and .["workflow-lock"].outputs.verified == "true"' <<< "$RESULTS"

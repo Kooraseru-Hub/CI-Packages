@@ -1,18 +1,19 @@
 name: Binary benchmark feasibility
 on:
-  pull_request:
-    types: [labeled, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  admission:
+    name: Verify trusted benchmark source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - run: test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
   binary-smoke:
-    if: >-
-      (github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.base.ref == github.event.repository.default_branch &&
-      contains(github.event.pull_request.labels.*.name, 'benchmark-live')) ||
-      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)
+    needs: admission
     environment: benchmark-binary-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 10
