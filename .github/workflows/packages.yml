@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
-      - run: node --test packages/repository/*.test.mjs
+      - run: node --test packages/repository/*.test.mjs packages/repository/*.test.cjs
       - run: |
           mkdir -p build/branches/main
           printf '%s\n' 'Example generated content' > build/branches/main/README.md
@@ -190,3 +190,13 @@ jobs:
         with:
           node-version: '24'
       - run: node --test packages/benchmark/*.test.cjs
+  required:
+    name: CI Required
+    if: ${{ always() }}
+    needs: [releases, repository, documentation, devforum, roblox, state, reporting, storage, benchmark]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'length == 9 and all(.[]; .result == "success")' <<< "$RESULTS"
