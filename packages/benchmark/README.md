@@ -141,3 +141,7 @@ Use `openBinary` from binary.cjs with a dedicated private root place and an exis
 The smoke builds a small binary ModuleScript using the existing model writer, deserializes it via SerializationService in the engine, requires it, checks its result and retains only a numeric receipt. It does not call SavePlaceAsync or create a place version. A successful mock run does not establish live compatibility.
 
 Before labeling a same-repository PR `benchmark-live`, configure the GitHub environment `benchmark-binary-smoke` with required reviewers (review each exact revision; disallow self-approval where practical), a dedicated short-lived `ROBLOX_BENCHMARK_SMOKE_KEY` environment secret limited to reading and executing in a disposable private root place, and environment variables `BENCHMARK_UNIVERSE`, `BENCHMARK_PLACE`, `BENCHMARK_VERSION`. Do not reuse the broad organization publishing key. Do not grant place publishing, asset publishing, data-store or production permissions. The workflow cannot enforce the environment's reviewer configuration; that is a prerequisite. No fork execution is supported. For normal PR benchmarks, isolate the credential-bearing executor from PR-controlled code; this one-task reviewed smoke is not general PR authorization. The Studio probe is manual-only after observing the unauthenticated login barrier.
+
+## Reviewer-submitted Studio results
+
+See [the submission validation contract](STUDIO-SUBMISSIONS.md). This is independent of the caller-owned Open Cloud workflow.
