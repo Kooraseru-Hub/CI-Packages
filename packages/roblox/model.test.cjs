@@ -47,6 +47,8 @@ test("historical source is read from Git instead of modified working tree", t=>{
   fs.mkdirSync("lib/sub",{recursive:true});
   fs.writeFileSync("lib/init.luau","return 1");
   fs.writeFileSync("lib/sub/child.luau","return 2");
+  const config = 'return {luau = {aliases = {Private = "./sub"}}}';
+  fs.writeFileSync("lib/.config.luau",config);
   git("add",".");
   git("-c","user.name=Test","-c","user.email=test@example.invalid","commit","-m","fixture");
   const sha=git("rev-parse","HEAD");
@@ -56,6 +58,12 @@ test("historical source is read from Git instead of modified working tree", t=>{
   assert.equal(model.source.toString(),"return 1");
   assert.equal(model.children.get("sub").children.get("child").source.toString(),"return 2");
   assert.throws(()=>readTree(sha,"../lib","Example"),/safe repository-relative/);
+  assert.equal(model.children.get(".config").source.toString(),config);
+  const moved = readTree(sha,"lib","Relocated");
+  const encoded = encode(moved);
+  assert.equal(chunks(encoded).count,4);
+  assert.ok(encoded.includes(".config"));
+  assert.ok(encoded.includes(config));
   const one=readTree(sha,"lib/init.luau","Single");
   assert.equal(chunks(encode(one)).count,1);
 });
