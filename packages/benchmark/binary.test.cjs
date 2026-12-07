@@ -8,7 +8,7 @@ const input=base+"/luau-execution-session-task-binary-inputs/123e4567-e89b-12d3-
 const task=parent+"/luau-execution-sessions/session/tasks/task";
 const uri="https://storage.example.org/object?signature=secret";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"push",CI_DEFAULT_BRANCH:"source",GITHUB_REF:"refs/heads/source",GITHUB_SHA:"a".repeat(40),ROBLOX_TEST_CONFIRM:"private-dedicated",ROBLOX_TEST_API_KEY:"fixture-key"};
-function fixture({privacy="PRIVATE",inputPatch={},uploadStatus=200,uploadError=false,options={}}={}) {
+function fixture({privacy="PRIVATE",inputPatch={},uploadStatus=200,uploadError=false,taskState="COMPLETE",taskLog="RESULT 42",options={}}={}) {
     const calls=[];let clock=0;
     const fetchImpl=async(url,init)=>{
         const u=new URL(url);calls.push({url,init});
@@ -32,8 +32,8 @@ function fixture({privacy="PRIVATE",inputPatch={},uploadStatus=200,uploadError=f
             assert.deepEqual(JSON.parse(init.body),{script:"return 42",binaryInput:input});
             return Response.json({path:task,state:"PENDING"});
         }
-        if(p==="/cloud/v2/"+task)return Response.json({state:"COMPLETE"});
-        if(p==="/cloud/v2/"+task+"/logs")return Response.json({luauExecutionSessionTaskLogs:[{messages:["RESULT 42"]}]});
+        if(p==="/cloud/v2/"+task)return Response.json({state:taskState});
+        if(p==="/cloud/v2/"+task+"/logs")return Response.json({luauExecutionSessionTaskLogs:[{messages:[taskLog]}]});
         throw Error("Unexpected endpoint");
     };
     return {calls,opts:{env,destination:{universeId:"1",placeId:"2"},version:"3",fetchImpl,now:()=>clock,wait:async ms=>{clock+=ms;},...options}};
@@ -75,4 +75,18 @@ test("reviewed PR smoke permits only same-repository, one-task execution",async(
     const f=fixture({options:{env:smokeEnv,smoke:true,maxTasks:1}});assert.deepEqual(await (await openBinary(f.opts)).runTask(bytes,"return 42"),["RESULT 42"]);
     const g=fixture({options:{env:{...smokeEnv,BENCHMARK_HEAD_REPOSITORY:"fork/repo"},smoke:true,maxTasks:1}});await assert.rejects(openBinary(g.opts),/reviewed/);
     await assert.rejects(openBinary({...f.opts,maxTasks:2}),/configuration/);
+});
+
+test("accepted-source diagnostics retain redacted failure logs and still fail the task",async t=>{
+    const log=t.mock.method(console,"error",()=>{});
+    const taskLog="load failed for fixture-key";
+    const withDiagnostics=fixture({taskState:"FAILED",taskLog,options:{reportDiagnostics:true}});
+    await assert.rejects((await openBinary(withDiagnostics.opts)).runTask(bytes,"return 42"),/task failed/);
+    assert.deepEqual(log.mock.calls.map(call=>call.arguments),[["Roblox log: load failed for [redacted]"]]);
+
+    log.mock.resetCalls();
+    const withoutDiagnostics=fixture({taskState:"FAILED",taskLog});
+    await assert.rejects((await openBinary(withoutDiagnostics.opts)).runTask(bytes,"return 42"),/task failed/);
+    assert.equal(log.mock.callCount(),0);
+    assert.ok(withoutDiagnostics.calls.every(call=>!call.url.endsWith("/logs")));
 });
