@@ -40,9 +40,11 @@ async function uploadSigned(fetchImpl,uri,bytes,deadline,now) {
     if(response.body)await response.body.cancel().catch(()=>{});
 }
 async function openBinary({env=process.env,destination,version,maxTasks=40,timeoutMs=45*60000,taskTimeoutMs=330000,
-    spacingMs=15000,fetchImpl=fetch,wait=sleep,now=Date.now,smoke=false}={}) {
+    spacingMs=15000,fetchImpl=fetch,wait=sleep,now=Date.now,smoke=false,reportDiagnostics=false}={}) {
     if(!(smoke?trustedSmoke(env):trusted(env))||!env.ROBLOX_TEST_API_KEY)
         throw Error("Protected reviewed binary benchmark required");
+    if(reportDiagnostics && (smoke || !["push","workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)))
+        throw Error("Binary benchmark diagnostics require accepted source");
     const {universeId,placeId}=destination||{};
     if(!id(universeId)||!id(placeId)||!id(version)||!integer(maxTasks,1,100)||
         !integer(timeoutMs,1000,55*60000)||!integer(taskTimeoutMs,1000,360000)||
@@ -76,7 +78,7 @@ async function openBinary({env=process.env,destination,version,maxTasks=40,timeo
             await uploadSigned(fetchImpl,input.uploadUri,bytes,inputDeadline,now);
             const task=await request("/cloud/v2/"+parent+"/luau-execution-session-tasks","POST",
                 JSON.stringify({script,binaryInput:input.path}),"application/json",inputDeadline);
-            return await completeTask({task,parent,request,now,wait,deadline,taskTimeoutMs,key});
+            return await completeTask({task,parent,request,now,wait,deadline,taskTimeoutMs,key,reportDiagnostics});
         } catch(error) { failed=true;throw error; }
         finally {busy=false;}
     }
