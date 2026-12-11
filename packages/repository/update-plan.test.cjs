@@ -40,3 +40,13 @@ test("auto-merge is unavailable unless strict protected checks cannot be bypasse
  }
  assert.throws(()=>trusted({GITHUB_EVENT_NAME:"pull_request"}),/accepted upstream/);
 });
+
+test("only the explicitly enrolled shared Studio runner is managed",()=>{
+ const runner="tests/studio/benchmark/Runner.luau";
+ const cfg={schema:1,upstream:"owner/scaffold",revision:a,managed:[runner]};
+ assert.equal(config(cfg,"owner/scaffold"),cfg);
+ assert.equal(managed(runner,cfg.managed),true);
+ assert.equal(managed(runner+".bak",cfg.managed),false);
+ assert.equal(managed("tests/studio/transport/Driver.luau",cfg.managed),false);
+ assert.throws(()=>config({...cfg,managed:["tests/studio/**"]},"owner/scaffold"),/ownership/);
+});

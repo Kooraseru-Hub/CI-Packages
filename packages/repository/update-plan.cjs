@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path");
 const {execFileSync}=require("node:child_process");
 const sha=/^[a-f0-9]{40}$/,repo=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const allowed=new Set([".github/**","dependencies/packages/**",".vscode/**","schemas/**"]);
+const allowed=new Set([".github/**","dependencies/packages/**",".vscode/**","schemas/**","tests/studio/benchmark/Runner.luau"]);
 const safePath=value=>typeof value==="string"&&value.length>0&&!/[\x00-\x1f\x7f\\]/.test(value)&&!value.startsWith("/")&&!value.split("/").some(p=>!p||p==="."||p==="..");
 function config(value,upstream){
  if(!value||value.schema!==1||!repo.test(upstream)||value.upstream!==upstream||!sha.test(value.revision||"")||
@@ -11,7 +11,7 @@ function config(value,upstream){
  return value;
 }
 function managed(file,patterns){
- return safePath(file)&&file!==".github/workflows/actions.lock"&&patterns.some(p=>file.startsWith(p.slice(0,-2)));
+ return safePath(file)&&file!==".github/workflows/actions.lock"&&patterns.some(p=>p.endsWith("/**")?file.startsWith(p.slice(0,-2)):file===p);
 }
 function plan({previous,next,consumer,files}){
  if(!sha.test(previous)||!sha.test(next)||!sha.test(consumer)||!Array.isArray(files))throw Error("Invalid revision identity");
@@ -27,7 +27,7 @@ function prepare({directory,upstream,next,consumer,git,regenerate}){
  if(git(["rev-parse","HEAD"]).trim()!==consumer||git(["status","--porcelain"]).trim())throw Error("Consumer checkout is not clean and revision bound");
  if(cfg.revision===next)return {outcome:"current",next};
  git(["merge-base","--is-ancestor",cfg.revision,next]);
- const paths=git(["diff","--name-only","-z","--no-renames",cfg.revision,next,"--",...cfg.managed.map(p=>p.slice(0,-3))]).split("\0").filter(Boolean);
+ const paths=git(["diff","--name-only","-z","--no-renames",cfg.revision,next,"--",...cfg.managed.map(p=>p.endsWith("/**")?p.slice(0,-3):p)]).split("\0").filter(Boolean);
  const files=paths.filter(p=>managed(p,cfg.managed));
  const result=plan({previous:cfg.revision,next,consumer,files});
  // No execution of consumer code; git performs the merge, then a trusted
