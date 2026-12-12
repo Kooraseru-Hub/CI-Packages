@@ -212,13 +212,25 @@ jobs:
         with:
           node-version: '24'
       - run: node --test packages/benchmark/*.test.cjs
+  native:
+    needs: workflow-lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: node --test packages/native/*.test.cjs
   required:
     name: CI Required
     if: ${{ always() }}
-    needs: [workflow-lock, releases, repository, documentation, devforum, roblox, state, reporting, storage, benchmark]
+    needs: [workflow-lock, releases, repository, documentation, devforum, roblox, state, reporting, storage, benchmark, native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'keys == ["benchmark", "devforum", "documentation", "releases", "reporting", "repository", "roblox", "state", "storage", "workflow-lock"] and all(.[]; .result == "success") and .["workflow-lock"].outputs.verified == "true"' <<< "$RESULTS"
+        run: jq -e 'keys == ["benchmark", "devforum", "documentation", "native", "releases", "reporting", "repository", "roblox", "state", "storage", "workflow-lock"] and all(.[]; .result == "success") and .["workflow-lock"].outputs.verified == "true"' <<< "$RESULTS"

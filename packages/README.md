@@ -9,6 +9,8 @@ Each directory is an independently callable capability. Use the package directly
 - [roblox](roblox/README.md): build Roblox ModuleScript models from Git history.
 - [storage](storage/README.md): immutable persistent storage via the organization-selected transport.
 
+- [native](native/README.md): compilation cache identity and worker budgets.
+
 Package conventions:
 
 - Keep the executable and its tests inside the package. A composite action can wrap the executable for hosted use.
