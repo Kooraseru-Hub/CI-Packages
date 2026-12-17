@@ -16,6 +16,22 @@ function trustedSmoke(env) {
         Boolean(env.CI_DEFAULT_BRANCH) && env.BENCHMARK_BASE_BRANCH===env.CI_DEFAULT_BRANCH &&
         /^[a-f0-9]{40}$/.test(env.GITHUB_SHA||"") && env.ROBLOX_TEST_CONFIRM==="private-dedicated";
 }
+// The accepted-source workflow must independently verify the exact pair, actor and
+// environment approval before entering this mode. These bindings are defense in
+// depth, not proof of approval or a sandbox for candidate Luau.
+function trustedReviewedPr(env,pair) {
+    const sha=v=>typeof v==="string"&&/^[a-f0-9]{40}$/.test(v);
+    return env.GITHUB_ACTIONS==="true"&&env.ACT!=="true"&&
+        ["workflow_run","workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)&&
+        /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(env.GITHUB_REPOSITORY||"")&&
+        Boolean(env.CI_DEFAULT_BRANCH)&&env.GITHUB_REF==="refs/heads/"+env.CI_DEFAULT_BRANCH&&
+        env.BENCHMARK_REVIEWED_PR==="true"&&env.BENCHMARK_HEAD_REPOSITORY===env.GITHUB_REPOSITORY&&
+        env.BENCHMARK_BASE_BRANCH===env.CI_DEFAULT_BRANCH&&env.ROBLOX_TEST_CONFIRM==="private-dedicated"&&
+        pair&&id(pair.pr)&&sha(pair.base)&&sha(pair.head)&&pair.base!==pair.head&&
+        pair.base===env.GITHUB_SHA&&pair.base===env.BENCHMARK_BASE&&pair.head===env.BENCHMARK_HEAD&&
+        pair.pr===env.BENCHMARK_PR&&Boolean(env.ROBLOX_PR_BENCHMARK_KEY)&&
+        !env.ROBLOX_TEST_API_KEY;
+}
 function validModel(bytes) {
     return Buffer.isBuffer(bytes)&&bytes.length>=32&&bytes.length<=MAX&&bytes.subarray(0,header.length).equals(header);
 }
@@ -40,16 +56,18 @@ async function uploadSigned(fetchImpl,uri,bytes,deadline,now) {
     if(response.body)await response.body.cancel().catch(()=>{});
 }
 async function openBinary({env=process.env,destination,version,maxTasks=40,timeoutMs=45*60000,taskTimeoutMs=330000,
-    spacingMs=15000,fetchImpl=fetch,wait=sleep,now=Date.now,smoke=false,reportDiagnostics=false}={}) {
-    if(!(smoke?trustedSmoke(env):trusted(env))||!env.ROBLOX_TEST_API_KEY)
+    spacingMs=15000,fetchImpl=fetch,wait=sleep,now=Date.now,smoke=false,reviewedPr,reportDiagnostics=false}={}) {
+    const candidate=reviewedPr!==undefined;
+    if((candidate&&smoke)||!(candidate?trustedReviewedPr(env,reviewedPr):
+        (smoke?trustedSmoke(env):trusted(env))&&Boolean(env.ROBLOX_TEST_API_KEY)))
         throw Error("Protected reviewed binary benchmark required");
-    if(reportDiagnostics && (smoke || !["push","workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)))
+    if(reportDiagnostics && (candidate || smoke || !["push","workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)))
         throw Error("Binary benchmark diagnostics require accepted source");
     const {universeId,placeId}=destination||{};
     if(!id(universeId)||!id(placeId)||!id(version)||!integer(maxTasks,1,100)||
         !integer(timeoutMs,1000,55*60000)||!integer(taskTimeoutMs,1000,360000)||
-        (smoke&&maxTasks!==1)) throw Error("Invalid binary benchmark configuration");
-    const start=now(),deadline=start+timeoutMs,key=env.ROBLOX_TEST_API_KEY;
+        (smoke&&maxTasks!==1)||(candidate&&maxTasks>16)) throw Error("Invalid binary benchmark configuration");
+    const start=now(),deadline=start+timeoutMs,key=candidate?env.ROBLOX_PR_BENCHMARK_KEY:env.ROBLOX_TEST_API_KEY;
     const request=createRequest({key,fetchImpl,wait,now,spacingMs,deadline,log:()=>{},safeErrors:true});
     const base="universes/"+universeId,root=base+"/places/"+placeId;
     const parent=root+"/versions/"+version,inputBase=base+"/luau-execution-session-task-binary-inputs";
@@ -85,4 +103,4 @@ async function openBinary({env=process.env,destination,version,maxTasks=40,timeo
     // No saved-place upload function exists in this mode.
     return Object.freeze({runTask,statistics:()=>({tasks}),started:new Date(start).toISOString()});
 }
-module.exports={openBinary,trustedSmoke,validModel};
+module.exports={openBinary,trustedSmoke,trustedReviewedPr,validModel};

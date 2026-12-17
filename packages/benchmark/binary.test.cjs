@@ -90,3 +90,44 @@ test("accepted-source diagnostics retain redacted failure logs and still fail th
     assert.equal(log.mock.callCount(),0);
     assert.ok(withoutDiagnostics.calls.every(call=>!call.url.endsWith("/logs")));
 });
+
+const pair={pr:"95",base:"a".repeat(40),head:"b".repeat(40)};
+const reviewedEnv={...env, GITHUB_EVENT_NAME:"workflow_run", GITHUB_REPOSITORY:"owner/repo",
+    BENCHMARK_REVIEWED_PR:"true",BENCHMARK_HEAD_REPOSITORY:"owner/repo",BENCHMARK_BASE_BRANCH:"source",
+    BENCHMARK_PR:pair.pr,BENCHMARK_BASE:pair.base,BENCHMARK_HEAD:pair.head,
+    ROBLOX_TEST_API_KEY:undefined,ROBLOX_PR_BENCHMARK_KEY:"fixture-key"};
+test("reviewed PR binary mode uses the real workflow event and a separate key",async()=>{
+    for(const event of ["workflow_run","workflow_dispatch"]){
+        const f=fixture({options:{env:{...reviewedEnv,GITHUB_EVENT_NAME:event},reviewedPr:pair,maxTasks:2}});
+        const session=await openBinary(f.opts);
+        assert.equal(session.upload,undefined);
+        assert.deepEqual(await session.runTask(bytes,"return 42"),["RESULT 42"]);
+        assert.ok(f.calls.every(x=>!x.url.includes("/universes/v1/")));
+    }
+});
+test("reviewed PR binary mode rejects ambiguous trust, mismatched revisions and broad keys",async()=>{
+    for(const patch of [
+        {GITHUB_EVENT_NAME:"pull_request"}, {GITHUB_EVENT_NAME:"push"}, {ACT:"true"},
+        {BENCHMARK_REVIEWED_PR:"false"}, {BENCHMARK_HEAD_REPOSITORY:"fork/repo"},
+        {BENCHMARK_BASE_BRANCH:"other"}, {GITHUB_REF:"refs/heads/work"},
+        {GITHUB_SHA:"c".repeat(40)}, {BENCHMARK_BASE:"c".repeat(40)},
+        {BENCHMARK_HEAD:"c".repeat(40)}, {BENCHMARK_PR:"96"},
+        {ROBLOX_PR_BENCHMARK_KEY:undefined}, {ROBLOX_TEST_API_KEY:"broad-key"}
+    ]){
+        const f=fixture({options:{env:{...reviewedEnv,...patch},reviewedPr:pair,maxTasks:2}});
+        await assert.rejects(openBinary(f.opts),/reviewed/);
+        assert.equal(f.calls.length,0);
+    }
+    for(const extra of [{reviewedPr:{...pair,head:pair.base}},{smoke:true},{reportDiagnostics:true},{maxTasks:17}]){
+        const f=fixture({options:{env:reviewedEnv,reviewedPr:pair,maxTasks:2,...extra}});
+        await assert.rejects(openBinary(f.opts));
+        assert.equal(f.calls.length,0);
+    }
+});
+test("reviewed PR execution does not forward failing candidate logs",async t=>{
+    const log=t.mock.method(console,"error",()=>{});
+    const f=fixture({taskState:"FAILED",taskLog:"candidate output",options:{env:reviewedEnv,reviewedPr:pair,maxTasks:1}});
+    await assert.rejects((await openBinary(f.opts)).runTask(bytes,"return 42"),/task failed/);
+    assert.equal(log.mock.callCount(),0);
+    assert.ok(f.calls.every(call=>!call.url.endsWith("/logs")));
+});

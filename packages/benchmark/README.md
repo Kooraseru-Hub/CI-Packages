@@ -145,3 +145,43 @@ Before labeling a same-repository PR `benchmark-live`, configure the GitHub envi
 ## Reviewer-submitted Studio results
 
 See [the submission validation contract](STUDIO-SUBMISSIONS.md). This is independent of the caller-owned Open Cloud workflow.
+
+## Reviewed pre-merge binary sessions
+
+A benchmark can itself be introduced or modified in a PR. Consumers may use
+the explicit `openBinary({reviewedPr: {pr, base, head}, destination, version,
+maxTasks: 16})` mode from trusted, accepted-source executor code after exact-pair
+admission and approval. This mode accepts the actual workflow_run or
+workflow_dispatch event, never a fabricated event name. All IDs in reviewedPr
+are strings. The accepted workflow must supply matching BENCHMARK_PR,
+BENCHMARK_BASE, BENCHMARK_HEAD, BENCHMARK_HEAD_REPOSITORY,
+BENCHMARK_BASE_BRANCH and BENCHMARK_REVIEWED_PR=true only after verifying the
+current same-repository pair and effective role/review policy. The base must
+match the accepted workflow SHA and default-branch ref.
+
+Use a distinct ROBLOX_PR_BENCHMARK_KEY scoped to read and execute only in a
+disposable private root place at a trusted pinned version, with no production
+data, publishing, storage or broad organization credentials. The executor
+must not receive ROBLOX_TEST_API_KEY in this mode. Configure a protected
+environment with required independent review for candidate code, and verify
+the exact pair again immediately before execution. These environment bindings
+do not themselves establish GitHub approval. Do not execute candidate Node,
+shell, workflow or configuration code on the credential-bearing host. Prepare
+candidate Luau/fixture bytes without credentials, then treat them as data in
+the accepted-source executor. This transport is not a sandbox for Roblox
+Luau; candidate code must be reviewed, and the dedicated place must have no
+production data or service privileges. Existing role-gated automatic execution
+must not opt in until these consumer prerequisites are in place.
+
+Candidate result logs are untrusted: parse and bound structured records with
+accepted-source parsers; never forward arbitrary logs or enable diagnostics.
+This mode has a 16-task ceiling, no saved-place upload method, and preserves
+signed-upload credential separation, privacy rechecks, deadlines and quota
+pacing. Candidate-only workloads should be identified separately from paired
+base/head measurements; never fabricate a baseline for a new metric. The
+consumer owns fixture construction, result schema, scheduling and publication.
+
+Rollout: land these primitives first, then wire Template admission and
+Roblox-Scaffold's reviewed pre-merge workflow, then migrate Networker. Live
+engine verification is still required; mocked transport tests do not
+establish sandboxing or engine compatibility.
