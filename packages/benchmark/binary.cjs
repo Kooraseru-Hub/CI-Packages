@@ -16,9 +16,10 @@ function trustedSmoke(env) {
         Boolean(env.CI_DEFAULT_BRANCH) && env.BENCHMARK_BASE_BRANCH===env.CI_DEFAULT_BRANCH &&
         /^[a-f0-9]{40}$/.test(env.GITHUB_SHA||"") && env.ROBLOX_TEST_CONFIRM==="private-dedicated";
 }
-// The accepted-source workflow must independently verify the exact pair, actor and
-// environment approval before entering this mode. These bindings are defense in
-// depth, not proof of approval or a sandbox for candidate Luau.
+// Accepted-source workflows verify the exact pair and actor before entry.
+// Manual Write+ admission may use the existing test credential; the legacy
+// isolated credential mode also supports reviewed automatic callers.
+// These bindings are not proof of authorization or a sandbox for Luau.
 function trustedReviewedPr(env,pair) {
     const sha=v=>typeof v==="string"&&/^[a-f0-9]{40}$/.test(v);
     return env.GITHUB_ACTIONS==="true"&&env.ACT!=="true"&&
@@ -29,8 +30,10 @@ function trustedReviewedPr(env,pair) {
         env.BENCHMARK_BASE_BRANCH===env.CI_DEFAULT_BRANCH&&env.ROBLOX_TEST_CONFIRM==="private-dedicated"&&
         pair&&id(pair.pr)&&sha(pair.base)&&sha(pair.head)&&pair.base!==pair.head&&
         pair.base===env.GITHUB_SHA&&pair.base===env.BENCHMARK_BASE&&pair.head===env.BENCHMARK_HEAD&&
-        pair.pr===env.BENCHMARK_PR&&Boolean(env.ROBLOX_PR_BENCHMARK_KEY)&&
-        !env.ROBLOX_TEST_API_KEY;
+        pair.pr===env.BENCHMARK_PR&&(
+            (env.GITHUB_EVENT_NAME==="workflow_dispatch"&&Boolean(env.ROBLOX_TEST_API_KEY)&&!env.ROBLOX_PR_BENCHMARK_KEY)||
+            (Boolean(env.ROBLOX_PR_BENCHMARK_KEY)&&!env.ROBLOX_TEST_API_KEY)
+        );
 }
 function validModel(bytes) {
     return Buffer.isBuffer(bytes)&&bytes.length>=32&&bytes.length<=MAX&&bytes.subarray(0,header.length).equals(header);
@@ -67,7 +70,7 @@ async function openBinary({env=process.env,destination,version,maxTasks=40,timeo
     if(!id(universeId)||!id(placeId)||!id(version)||!integer(maxTasks,1,100)||
         !integer(timeoutMs,1000,55*60000)||!integer(taskTimeoutMs,1000,360000)||
         (smoke&&maxTasks!==1)||(candidate&&maxTasks>16)) throw Error("Invalid binary benchmark configuration");
-    const start=now(),deadline=start+timeoutMs,key=candidate?env.ROBLOX_PR_BENCHMARK_KEY:env.ROBLOX_TEST_API_KEY;
+    const start=now(),deadline=start+timeoutMs,key=candidate?(env.ROBLOX_TEST_API_KEY||env.ROBLOX_PR_BENCHMARK_KEY):env.ROBLOX_TEST_API_KEY;
     const request=createRequest({key,fetchImpl,wait,now,spacingMs,deadline,log:()=>{},safeErrors:true});
     const base="universes/"+universeId,root=base+"/places/"+placeId;
     const parent=root+"/versions/"+version,inputBase=base+"/luau-execution-session-task-binary-inputs";
