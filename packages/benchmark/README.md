@@ -159,19 +159,29 @@ BENCHMARK_BASE_BRANCH and BENCHMARK_REVIEWED_PR=true only after verifying the
 current same-repository pair and effective role/review policy. The base must
 match the accepted workflow SHA and default-branch ref.
 
-Use a distinct ROBLOX_PR_BENCHMARK_KEY scoped to read and execute only in a
-disposable private root place at a trusted pinned version, with no production
-data, publishing, storage or broad organization credentials. The executor
-must not receive ROBLOX_TEST_API_KEY in this mode. Configure a protected
-environment with required independent review for candidate code, and verify
-the exact pair again immediately before execution. These environment bindings
-do not themselves establish GitHub approval. Do not execute candidate Node,
-shell, workflow or configuration code on the credential-bearing host. Prepare
-candidate Luau/fixture bytes without credentials, then treat them as data in
-the accepted-source executor. This transport is not a sandbox for Roblox
-Luau; candidate code must be reviewed, and the dedicated place must have no
-production data or service privileges. Existing role-gated automatic execution
-must not opt in until these consumer prerequisites are in place.
+For an explicitly dispatched candidate benchmark, reuse the existing
+ROBLOX_TEST_API_KEY binding from the organization's approved credential, the
+existing protected test environment, and accepted repository configuration
+for the dedicated private root place and pinned version. No additional
+repository secret or destination variables are required. Require Write+
+dispatcher and rerun actors, successful exact-head CI, a same-repository
+candidate, no outstanding eligible changes request, and repeat admission
+immediately before execution. The API key stays in the accepted host's HTTP
+client, never in the model, workload, signed-upload request or returned logs.
+The existing credential must be suitable for the dedicated benchmark place;
+prefer least privilege. The caller must ensure that the place contains no
+production data, live game logic or privileged service configuration.
+
+The legacy isolated ROBLOX_PR_BENCHMARK_KEY binding remains supported for
+consumers needing independent protected-environment review or reviewed
+automatic execution. Both bindings together are rejected. Automatic callers
+cannot use the shared test credential in candidate mode. Do not execute
+candidate Node, shell, workflow or configuration code on the credential-bearing
+host. Prepare candidate Luau/fixture bytes without credentials, then treat
+them as data in the accepted-source executor. This transport is not a sandbox
+for Roblox Luau and these environment bindings do not prove authorization.
+Candidate code must be intentionally authorized for execution by a maintainer
+under the consumer policy.
 
 Candidate result logs are untrusted: parse and bound structured records with
 accepted-source parsers; never forward arbitrary logs or enable diagnostics.

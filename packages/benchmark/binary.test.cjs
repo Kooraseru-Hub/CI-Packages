@@ -131,3 +131,30 @@ test("reviewed PR execution does not forward failing candidate logs",async t=>{
     assert.equal(log.mock.callCount(),0);
     assert.ok(f.calls.every(call=>!call.url.endsWith("/logs")));
 });
+
+test("manual candidate mode reuses the configured test credential without inventing a second secret",async()=>{
+    const manual={...reviewedEnv,GITHUB_EVENT_NAME:"workflow_dispatch",
+        ROBLOX_TEST_API_KEY:"fixture-key",ROBLOX_PR_BENCHMARK_KEY:undefined};
+    const f=fixture({options:{env:manual,reviewedPr:pair,maxTasks:2}});
+    const session=await openBinary(f.opts);
+    assert.equal(session.upload,undefined);
+    assert.deepEqual(await session.runTask(bytes,"return 42"),["RESULT 42"]);
+    assert.ok(f.calls.every(x=>!x.url.includes("/universes/v1/")));
+    for(const patch of [
+        {GITHUB_EVENT_NAME:"workflow_run"},
+        {GITHUB_EVENT_NAME:"pull_request"},
+        {ROBLOX_TEST_API_KEY:undefined},
+        {ROBLOX_PR_BENCHMARK_KEY:"ambiguous"},
+        {BENCHMARK_REVIEWED_PR:"false"},
+        {BENCHMARK_HEAD:"c".repeat(40)}
+    ]){
+        const rejected=fixture({options:{env:{...manual,...patch},reviewedPr:pair,maxTasks:2}});
+        await assert.rejects(openBinary(rejected.opts),/reviewed/);
+        assert.equal(rejected.calls.length,0);
+    }
+    const publicPlace=fixture({privacy:"PUBLIC",options:{env:manual,reviewedPr:pair,maxTasks:2}});
+    await assert.rejects(openBinary(publicPlace.opts),/private root/);
+    assert.ok(publicPlace.calls.every(x=>x.init.method==="GET"));
+    await assert.rejects(openBinary({...f.opts,reportDiagnostics:true}),/diagnostics/);
+    await assert.rejects(openBinary({...f.opts,maxTasks:17}),/configuration/);
+});
