@@ -1,6 +1,7 @@
 "use strict";
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {execFileSync}=require("node:child_process");
+const {configBase,entry,explicitEntry}=require("../repository/config-path.cjs");
 const {loadPresentation,fill}=require("./presentation.cjs");
 const defaultPresentation=loadPresentation();
 const attr=value=>String(value??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
@@ -143,15 +144,21 @@ function readQuality(artifacts,{repository,runId,token,download=execFileSync}){
  }
  return out;
 }
-module.exports={render,collect,collectArtifacts,readQuality};
+function reportInputs(root, filename) {
+ const base=configBase(root);
+ const config=JSON.parse(fs.readFileSync(explicitEntry(root,filename,base),"utf8"));
+ const presentation=loadPresentation(entry(root,base+"/reports","directory",true)??undefined);
+ return {config,presentation};
+}
+module.exports={render,collect,collectArtifacts,readQuality,reportInputs};
 if(require.main===module)(async()=>{
- const e=process.env,needs=JSON.parse(e.REPORT_RESULTS),config=JSON.parse(fs.readFileSync(e.REPORT_CONFIG,"utf8"));
+ const e=process.env,needs=JSON.parse(e.REPORT_RESULTS);
+ const {config,presentation}=reportInputs(process.cwd(),e.REPORT_CONFIG);
  const context={repository:e.GITHUB_REPOSITORY,runId:e.GITHUB_RUN_ID,attempt:e.GITHUB_RUN_ATTEMPT,sha:e.GITHUB_SHA,server:e.GITHUB_SERVER_URL};
  let jobs=[];
  try{jobs=await collect({...context,api:e.GITHUB_API_URL,token:e.GH_TOKEN});}catch{console.warn("Job details unavailable; reporting authoritative needs results only");}
  let inventory={count:"?",artifacts:[]};
  try{inventory=await collectArtifacts({...context,api:e.GITHUB_API_URL,token:e.GH_TOKEN});}catch{console.warn("Artifact inventory unavailable");}
  const quality=config.quality===true?readQuality(inventory.artifacts,{...context,token:e.GH_TOKEN}):undefined;
- const presentation=loadPresentation(fs.existsSync("config/reports/responses.toml")?"config/reports":undefined);
  fs.appendFileSync(e.GITHUB_STEP_SUMMARY,render(needs,config,{...context,jobs,artifactCount:inventory.count,artifacts:inventory.artifacts,quality,runnerOS:e.RUNNER_OS,presentation}));
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
