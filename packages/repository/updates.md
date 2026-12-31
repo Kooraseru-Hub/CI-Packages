@@ -7,3 +7,5 @@ An upstream correction is propagated as a normal update PR, never as a direct wr
 The direct lineage is Template → Roblox-Scaffold → Registry/Networker. Migrate one reviewed baseline per consumer before activating automatic propagation; do not substitute the generic Template workflow for a consumer-specific publishing graph.
 
 Scaffold consumers can explicitly enroll `tests/studio/benchmark/Runner.luau` in the managed set. The updater accepts only that exact shared runner path, not project-owned benchmark definitions, fixtures or adapters.
+
+Repository-owned GitHub records can use `.github/config/` or the legacy root `config/`. The resolver rejects a split layout and follows no repository symlinks. Bulk patches exclude `.github/config/` and `.vscode/config/luau/luau-lsp/` even when their parents are managed. Preparation updates only the selected identity file's revision, and still checks the complete staged path set after trusted lock regeneration.

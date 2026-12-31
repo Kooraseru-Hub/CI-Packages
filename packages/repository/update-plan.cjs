@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
-const {execFileSync}=require("node:child_process");
+const {configEntry}=require("./config-path.cjs");
 const sha=/^[a-f0-9]{40}$/,repo=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const allowed=new Set([".github/**","dependencies/packages/**",".vscode/**","schemas/**","tests/studio/benchmark/Runner.luau"]);
 const safePath=value=>typeof value==="string"&&value.length>0&&!/[\x00-\x1f\x7f\\]/.test(value)&&!value.startsWith("/")&&!value.split("/").some(p=>!p||p==="."||p==="..");
@@ -11,7 +11,9 @@ function config(value,upstream){
  return value;
 }
 function managed(file,patterns){
- return safePath(file)&&file!==".github/workflows/actions.lock"&&patterns.some(p=>p.endsWith("/**")?file.startsWith(p.slice(0,-2)):file===p);
+ return safePath(file)&&file!==".github/workflows/actions.lock"&&
+  ![".github/config",".vscode/config/luau/luau-lsp"].some(root=>file===root||file.startsWith(root+"/"))&&
+  patterns.some(p=>p.endsWith("/**")?file.startsWith(p.slice(0,-2)):file===p);
 }
 function plan({previous,next,consumer,files}){
  if(!sha.test(previous)||!sha.test(next)||!sha.test(consumer)||!Array.isArray(files))throw Error("Invalid revision identity");
@@ -19,8 +21,8 @@ function plan({previous,next,consumer,files}){
  return {previous,next,consumer,branch,files};
 }
 function prepare({directory,upstream,next,consumer,git,regenerate}){
- const file=path.join(directory,"config/template.json");
- if(!fs.lstatSync(file).isFile()||fs.realpathSync(file)!==file)throw Error("Template identity must be a regular consumer-owned file");
+ const file=configEntry(directory,"template.json");
+ const identityPath=path.relative(directory,file).split(path.sep).join("/");
  const read=()=>JSON.parse(fs.readFileSync(file,"utf8"));
  const cfg=config(read(),upstream);
  if(!sha.test(next)||!sha.test(consumer))throw Error("Invalid update identity");
@@ -37,11 +39,11 @@ function prepare({directory,upstream,next,consumer,git,regenerate}){
   try{git(["apply","--3way","--index","-"],patch);}
   catch{throw Error("Upstream changes conflict with consumer-owned modifications; review the conflicting paths, never overwrite");}
  }
- fs.writeFileSync(path.join(directory,"config/template.json"),JSON.stringify({...cfg,revision:next},null,2)+"\n");
- if(paths.some(p=>p.startsWith(".github/workflows/")||/(^|\/)action\.ya?ml$/.test(p)))regenerate();
+ fs.writeFileSync(file,JSON.stringify({...cfg,revision:next},null,2)+"\n");
+ if(files.some(p=>p.startsWith(".github/workflows/")||/(^|\/)action\.ya?ml$/.test(p)))regenerate();
  git(["add","-A"]);
  const staged=git(["diff","--cached","--name-only","-z"]).split("\0").filter(Boolean);
- if(staged.some(p=>p!=="config/template.json"&&p!==".github/workflows/actions.lock"&&!managed(p,cfg.managed)))throw Error("Update escaped the managed file set");
+ if(staged.some(p=>p!==identityPath&&p!==".github/workflows/actions.lock"&&!managed(p,cfg.managed)))throw Error("Update escaped the managed file set");
  git(["diff","--cached","--check"]);
  return {outcome:"prepared",...result,staged};
 }

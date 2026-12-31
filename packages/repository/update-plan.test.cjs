@@ -50,3 +50,25 @@ test("only the explicitly enrolled shared Studio runner is managed",()=>{
  assert.equal(managed("tests/studio/transport/Driver.luau",cfg.managed),false);
  assert.throws(()=>config({...cfg,managed:["tests/studio/**"]},"owner/scaffold"),/ownership/);
 });
+
+test("a relocated identity updates without applying protected configuration or shim patches", t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),"consumer-owner-"));
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const git=(args,input)=>execFileSync("git",args,{cwd:directory,encoding:"utf8",input,stdio:["pipe","pipe","pipe"]});
+ const write=(p,v)=>{const f=path.join(directory,p);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,v)};
+ const commit=()=>{git(["add","-A"]);git(["-c","user.name=Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","commit","-m","fixture"]);return git(["rev-parse","HEAD"]).trim()};
+ const identity=".github/config/template.json", report=".github/config/reports/execution.md";
+ const shim=".vscode/config/luau/luau-lsp/lune/fs.luau", workflow=".github/workflows/build.yml";
+ git(["init","-q"]);write(report,"old");write(shim,"old");write(workflow,"old");const old=commit();
+ write(report,"upstream");write(shim,"upstream");write(workflow,"new");write(identity,"ignored upstream identity");const next=commit();
+ git(["checkout","--detach",old]);
+ write(identity,JSON.stringify({schema:1,upstream:"owner/template",revision:old,managed:[".github/**",".vscode/**"]}));
+ write(report,"consumer");write(shim,"consumer");const consumer=commit();
+ const result=prepare({directory,upstream:"owner/template",next,consumer,git,regenerate:()=>write(".github/workflows/actions.lock","generated")});
+ assert.deepEqual(result.files,[workflow]);
+ assert.deepEqual(result.staged,[identity,".github/workflows/actions.lock",workflow]);
+ for(const name of [report,shim])assert.equal(fs.readFileSync(path.join(directory,name),"utf8"),"consumer");
+ assert.equal(JSON.parse(fs.readFileSync(path.join(directory,identity))).revision,next);
+ git(["reset","--hard",consumer]);
+ assert.throws(()=>prepare({directory,upstream:"owner/template",next,consumer,git,regenerate:()=>write(report,"unexpected")}),/escaped the managed file set/);
+});
