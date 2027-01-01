@@ -65,6 +65,9 @@ test("persistent cache preserves real mtimes, uses single object when small, ski
     cacheKey: "abc123",
   });
 
+  // checkRemote distinguishes missing vs existing snapshots without downloading archives.
+  assert.equal((await pc.checkRemote({ store, target: "linux-x64", compatKey: "nope" })).outcome, "missing");
+
   // Fits in maxObjectBytes -> single immutable object.
   const first = await pc.saveCache({
     root, store, target: "linux-x64", compatKey, paths,
@@ -73,6 +76,7 @@ test("persistent cache preserves real mtimes, uses single object when small, ski
   assert.equal(first.ok, true);
   assert.equal(first.outcome, "saved");
   assert.equal(first.chunks, 1);
+  assert.equal((await pc.checkRemote({ store, target: "linux-x64", compatKey })).outcome, "exists");
 
   // Skip compression & upload on GitHub cache hit when remote snapshot exists.
   const skipped = await pc.saveCache({

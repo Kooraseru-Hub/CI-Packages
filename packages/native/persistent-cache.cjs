@@ -411,14 +411,35 @@ async function restoreCache({ root, store, target, compatKey, paths }) {
   }
 }
 
+async function checkRemote({ store, target, compatKey }) {
+  const started = performance.now();
+  const prefix = cachePrefix(target, compatKey);
+  const entries = await store.list(prefix);
+  const manifests = listManifests(entries);
+  return {
+    ok: true,
+    outcome: manifests.length > 0 ? "exists" : "missing",
+    count: manifests.length,
+    checkElapsedMs: Math.round(performance.now() - started),
+  };
+}
+
 async function runCli(args = process.argv.slice(2), env = process.env) {
-  const [operation, target, compatKey, pathsArg] = args;
-  if (!["restore", "save"].includes(operation) || !target || !compatKey || !pathsArg) {
-    throw Error("Usage: persistent-cache.cjs <restore|save> <target> <compatKey> <path1,path2,...>");
+  const [operation, arg1, arg2, arg3] = args;
+  const root = process.cwd();
+  if (operation === "extract") {
+    if (!arg1 || !arg2 || !arg3) throw Error("Usage: persistent-cache.cjs extract <archive> <zstd|gzip> <path1,path2,...>");
+    const paths = arg3.split(",").map(s => s.trim()).filter(Boolean);
+    for (const p of paths) assertSafeCachePath(p);
+    extractArchive(root, arg1, arg2, paths);
+    return emit({ ok: true, outcome: "extracted", paths }, env);
+  }
+  const [target, compatKey, pathsArg] = [arg1, arg2, arg3];
+  if (!["restore", "save", "check"].includes(operation) || !target || !compatKey || !pathsArg) {
+    throw Error("Usage: persistent-cache.cjs <restore|save|check> <target> <compatKey> <path1,path2,...> | extract <archive> <zstd|gzip> <path1,path2,...>");
   }
   const paths = pathsArg.split(",").map(s => s.trim()).filter(Boolean);
   for (const p of paths) assertSafeCachePath(p);
-  const root = process.cwd();
   const repo = env.GITHUB_REPOSITORY;
 
   if (!env.RCLONE_OAUTH || !env.RCLONE_CLIENT_SECRET || !env.RCLONE_CLIENT_ID) {
@@ -432,6 +453,9 @@ async function runCli(args = process.argv.slice(2), env = process.env) {
       ? JSON.parse(await fs.readFile(env.STORAGE_POLICY_FILE, "utf8"))
       : await storageModule.load(repo);
     const result = await storageModule.withDrive(snapshot, repo, store => {
+      if (operation === "check") {
+        return checkRemote({ store, target, compatKey });
+      }
       if (operation === "restore") {
         return restoreCache({ root, store, target, compatKey, paths });
       }
@@ -478,6 +502,7 @@ module.exports = {
   splitFile,
   joinChunks,
   listManifests,
+  checkRemote,
   saveCache,
   restoreCache,
   runCli,
