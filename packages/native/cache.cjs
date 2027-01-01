@@ -51,4 +51,4 @@ function cacheState(exact, matched) {
   return { cacheExactHit: exact === "true", cacheRestored: Boolean(matched), cacheMatchedKey: matched || null };
 }
 
-module.exports = { cachePlan, workers, cacheState, regular };
+module.exports = { cachePlan, workers, cacheState, regular, HOME, safe };

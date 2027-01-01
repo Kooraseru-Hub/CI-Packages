@@ -8,15 +8,14 @@ const fs = require("node:fs/promises");
 const fss = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawnSync, execFileSync } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { execFileSync } = require("node:child_process");
+const { createHash, randomBytes } = require("node:crypto");
 const { performance } = require("node:perf_hooks");
 const zlib = require("node:zlib");
 const storageModule = require("../storage/storage.cjs");
+const nativeCache = require("./cache.cjs");
 
 const SCHEMA_VERSION = 1;
-const DEFAULT_CHUNK_BYTES = 512 * 1024 * 1024;
-const ALLOWED_PATH_RE = /^[\w./~-]+$/;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA_RE = /^[a-f0-9]{64}$/;
 
@@ -26,16 +25,18 @@ function assertId(value, label) {
   return value;
 }
 
+// Reuse the exact path allowlist and safety checks from packages/native/cache.cjs.
 function assertSafeCachePath(p) {
-  if (typeof p !== "string" || !p || !ALLOWED_PATH_RE.test(p))
-    throw Error("Unsafe cache path: " + p);
-  if (p.startsWith("/")) throw Error("Cache path must not be absolute: " + p);
-  const parts = p.split("/");
-  if (parts.some(s => !s || s === "." || s === ".."))
-    throw Error("Invalid cache path segment: " + p);
-  if (!p.startsWith("build/temp/") && !p.startsWith("~/.cargo/"))
-    throw Error("Cache path outside approved roots: " + p);
-  return p;
+  if (typeof p !== "string" || !p) throw Error("Unsafe cache path: " + p);
+  if (nativeCache.HOME.has(p)) return p;
+  if (nativeCache.safe(p) && p.startsWith("build/temp/")) return p;
+  throw Error("Cache path rejected by native cache allowlist: " + p);
+}
+
+function buildCompatKey({ runnerEnvironment, runnerImage, architecture, buildProfile, cacheKey }) {
+  const parts = [runnerEnvironment, runnerImage, architecture, buildProfile, cacheKey];
+  for (const part of parts) assertId(part, "compatibility component");
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 function cachePrefix(target, compatKey) {
@@ -64,7 +65,6 @@ function validateTarEntry(line, allowedPrefixes) {
   if (type !== "-" && type !== "d") {
     throw Error("Rejected non-regular archive entry type '" + type + "': " + line);
   }
-  // `tar -tvf` ends with the entry path (after timestamp/size columns).
   const match = line.match(/\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+(.*)$/);
   if (!match) throw Error("Unrecognized tar listing line: " + line);
   const raw = match[1].trim();
@@ -96,6 +96,8 @@ function validateArchive(archiveFile, compression, allowedPrefixes) {
   }
 }
 
+// Preserves original file modification times so Cargo, CMake, and Ninja retain
+// incremental compilation behavior after restoration.
 function createArchive(root, declaredPaths, outputFile, compression) {
   const existing = [];
   for (const rel of declaredPaths) {
@@ -106,7 +108,7 @@ function createArchive(root, declaredPaths, outputFile, compression) {
     if (fss.existsSync(full)) existing.push(rel);
   }
   if (!existing.length) return { created: false, paths: [], bytes: 0 };
-  const tarArgs = ["-cf", "-", "--numeric-owner", "--sort=name", "--mtime=UTC 2020-01-01"];
+  const tarArgs = ["-cf", "-", "--numeric-owner", "--sort=name"];
   for (const rel of existing) {
     if (rel.startsWith("~/")) {
       const base = path.join(os.homedir(), ".cargo");
@@ -120,23 +122,26 @@ function createArchive(root, declaredPaths, outputFile, compression) {
     const args = ["--zstd", "-cf", outputFile, ...tarArgs.slice(2)];
     execFileSync("tar", args, { stdio: ["ignore", "ignore", "pipe"], timeout: 600000 });
   } else {
-    // Pipe through Node zlib gzip with zeroed header mtime for byte-deterministic output.
     const raw = execFileSync("tar", tarArgs, { maxBuffer: 512 * 1024 * 1024, timeout: 600000 });
     fss.writeFileSync(outputFile, zlib.gzipSync(raw, { level: 6 }));
   }
-  const stat = fss.statSync(outputFile);
-  return { created: true, paths: existing, bytes: stat.size };
+  return { created: true, paths: existing, bytes: fss.statSync(outputFile).size };
 }
 
+// Validate and extract into a private staging directory, then swap atomically
+// with rollback so failed extraction never leaves partial or corrupt directories.
 function extractArchive(root, archiveFile, compression, allowedPrefixes) {
   validateArchive(archiveFile, compression, allowedPrefixes);
   const flag = compression === "zstd" ? "--zstd" : "-z";
   const stage = fss.mkdtempSync(path.join(os.tmpdir(), "ci-cache-extract-"));
+  const swapped = [];
   try {
-    execFileSync("tar", [flag, "-xf", archiveFile, "-C", stage, "--no-same-owner", "--no-same-permissions"], {
-      stdio: ["ignore", "ignore", "pipe"],
-      timeout: 600000,
-    });
+    execFileSync(
+      "tar",
+      [flag, "-xf", archiveFile, "-C", stage, "--no-same-owner", "--no-same-permissions"],
+      { stdio: ["ignore", "ignore", "pipe"], timeout: 600000 }
+    );
+    const nonce = randomBytes(8).toString("hex");
     for (const rel of allowedPrefixes) {
       assertSafeCachePath(rel);
       const isHome = rel.startsWith("~/");
@@ -145,10 +150,35 @@ function extractArchive(root, archiveFile, compression, allowedPrefixes) {
         : path.join(stage, rel);
       if (!fss.existsSync(staged)) continue;
       const dest = isHome ? path.join(os.homedir(), rel.slice(2)) : path.join(root, rel);
-      fss.rmSync(dest, { recursive: true, force: true });
-      fss.mkdirSync(path.dirname(dest), { recursive: true });
-      fss.cpSync(staged, dest, { recursive: true, dereference: false, preserveTimestamps: true });
+      const parent = path.dirname(dest);
+      fss.mkdirSync(parent, { recursive: true });
+      const prepared = path.join(parent, "." + path.basename(dest) + ".new-" + nonce);
+      const previous = path.join(parent, "." + path.basename(dest) + ".prev-" + nonce);
+      fss.cpSync(staged, prepared, { recursive: true, dereference: false, preserveTimestamps: true });
+      const hadPrevious = fss.existsSync(dest);
+      if (hadPrevious) fss.renameSync(dest, previous);
+      try {
+        fss.renameSync(prepared, dest);
+        swapped.push({ dest, previous: hadPrevious ? previous : null });
+      } catch (err) {
+        if (hadPrevious && fss.existsSync(previous)) fss.renameSync(previous, dest);
+        fss.rmSync(prepared, { recursive: true, force: true });
+        throw err;
+      }
     }
+    for (const entry of swapped) {
+      if (entry.previous && fss.existsSync(entry.previous)) {
+        fss.rmSync(entry.previous, { recursive: true, force: true });
+      }
+    }
+  } catch (err) {
+    for (const entry of swapped.reverse()) {
+      fss.rmSync(entry.dest, { recursive: true, force: true });
+      if (entry.previous && fss.existsSync(entry.previous)) {
+        fss.renameSync(entry.previous, entry.dest);
+      }
+    }
+    throw err;
   } finally {
     fss.rmSync(stage, { recursive: true, force: true });
   }
@@ -206,8 +236,8 @@ async function joinChunks(chunkFiles, destination) {
   }
 }
 
-function pickLatestManifest(entries) {
-  const manifests = entries
+function listManifests(entries) {
+  return entries
     .filter(item => item.key.endsWith("/manifest.json"))
     .sort((a, b) => {
       const ta = Date.parse(a.modified || "") || 0;
@@ -215,13 +245,27 @@ function pickLatestManifest(entries) {
       if (tb !== ta) return tb - ta;
       return b.key.localeCompare(a.key);
     });
-  return manifests[0] || null;
 }
 
-async function saveCache({ root, store, target, compatKey, paths, maxObjectBytes, chunkBytes, previousDigest, compression }) {
+async function saveCache({
+  root, store, target, compatKey, paths, maxObjectBytes, chunkBytes,
+  previousDigest, compression, skipIfRemoteExists = false,
+}) {
   const started = performance.now();
   const codec = compression || (hasZstd() ? "zstd" : "gzip");
   const prefix = cachePrefix(target, compatKey);
+  const existingEntries = await store.list(prefix);
+  if (skipIfRemoteExists && listManifests(existingEntries).length > 0) {
+    return {
+      ok: true,
+      outcome: "skipped-remote-exists",
+      compressElapsedMs: 0,
+      saveElapsedMs: Math.round(performance.now() - started),
+      archiveBytes: 0,
+      transferBytes: 0,
+      chunks: 0,
+    };
+  }
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ci-native-cache-save-"));
   try {
     const archiveFile = path.join(tmp, codec === "zstd" ? "cache.tar.zst" : "cache.tar.gz");
@@ -235,8 +279,6 @@ async function saveCache({ root, store, target, compatKey, paths, maxObjectBytes
     if (previousDigest && previousDigest === info.sha256) {
       return { ok: true, outcome: "unchanged", contentSha256: info.sha256, compressElapsedMs, saveElapsedMs: Math.round(performance.now() - started), archiveBytes: info.bytes, transferBytes: 0, chunks: 0 };
     }
-    // Check if an identical manifest already exists remotely so we never re-upload unchanged data.
-    const existingEntries = await store.list(prefix);
     if (existingEntries.some(e => e.key.includes("/" + info.sha256 + "/") && e.key.endsWith("/manifest.json"))) {
       return { ok: true, outcome: "unchanged", contentSha256: info.sha256, compressElapsedMs, saveElapsedMs: Math.round(performance.now() - started), archiveBytes: info.bytes, transferBytes: 0, chunks: 0 };
     }
@@ -284,63 +326,85 @@ async function saveCache({ root, store, target, compatKey, paths, maxObjectBytes
   }
 }
 
+async function tryRestoreManifest({ root, store, target, compatKey, paths, candidate, tmp }) {
+  const expectedManifestSha = candidate.key.split("/").at(-2);
+  if (!SHA_RE.test(expectedManifestSha || "")) throw Error("Invalid manifest key digest");
+  const attemptDir = await fs.mkdtemp(path.join(tmp, "attempt-"));
+  const manifestFile = path.join(attemptDir, "manifest.json");
+  const manifestReceipt = await store.get(candidate.key, manifestFile, expectedManifestSha);
+  const manifest = JSON.parse(await fs.readFile(manifestFile, "utf8"));
+  if (
+    manifest.schemaVersion !== SCHEMA_VERSION || manifest.target !== target || manifest.compatKey !== compatKey ||
+    !SHA_RE.test(manifest.contentSha256 || "") || !Array.isArray(manifest.chunks) || !manifest.chunks.length ||
+    !["zstd", "gzip"].includes(manifest.compression)
+  ) {
+    throw Error("Incompatible or malformed cache manifest");
+  }
+  let transferBytes = manifestReceipt.bytes;
+  const chunkFiles = [];
+  const sortedChunks = [...manifest.chunks].sort((a, b) => a.index - b.index);
+  for (let i = 0; i < sortedChunks.length; i += 1) {
+    const chunk = sortedChunks[i];
+    if (chunk.index !== i || !SHA_RE.test(chunk.sha256 || "") || typeof chunk.key !== "string") {
+      throw Error("Invalid chunk metadata");
+    }
+    const chunkFile = path.join(attemptDir, "chunk-" + String(i).padStart(4, "0") + ".bin");
+    const receipt = await store.get(chunk.key, chunkFile, chunk.sha256);
+    transferBytes += receipt.bytes;
+    chunkFiles.push(chunkFile);
+  }
+  const archiveFile = path.join(attemptDir, manifest.compression === "zstd" ? "cache.tar.zst" : "cache.tar.gz");
+  await joinChunks(chunkFiles, archiveFile);
+  const verifyStart = performance.now();
+  const joined = await storageModule.digest(archiveFile);
+  if (joined.sha256 !== manifest.contentSha256 || joined.bytes !== manifest.archiveBytes) {
+    throw Error("Joined archive failed digest verification");
+  }
+  extractArchive(root, archiveFile, manifest.compression, paths);
+  return {
+    manifestKey: candidate.key,
+    contentSha256: manifest.contentSha256,
+    compression: manifest.compression,
+    verifyElapsedMs: Math.round(performance.now() - verifyStart),
+    archiveBytes: joined.bytes,
+    transferBytes,
+    chunks: sortedChunks.length,
+  };
+}
+
+// Tries compatible snapshots newest-to-oldest, falling back to an older
+// verified snapshot if the newest one is corrupted or incomplete.
 async function restoreCache({ root, store, target, compatKey, paths }) {
   const started = performance.now();
   const prefix = cachePrefix(target, compatKey);
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ci-native-cache-restore-"));
+  const failures = [];
   try {
     const entries = await store.list(prefix);
-    const latest = pickLatestManifest(entries);
-    if (!latest) {
+    const candidates = listManifests(entries);
+    if (!candidates.length) {
       return { ok: true, outcome: "miss", restoreElapsedMs: Math.round(performance.now() - started), archiveBytes: 0, transferBytes: 0, chunks: 0 };
     }
-    const expectedManifestSha = latest.key.split("/").at(-2);
-    if (!SHA_RE.test(expectedManifestSha || "")) {
-      return { ok: false, outcome: "corrupt", reason: "Invalid manifest key digest", restoreElapsedMs: Math.round(performance.now() - started) };
-    }
-    const manifestFile = path.join(tmp, "manifest.json");
-    const manifestReceipt = await store.get(latest.key, manifestFile, expectedManifestSha);
-    const manifest = JSON.parse(await fs.readFile(manifestFile, "utf8"));
-    if (manifest.schemaVersion !== SCHEMA_VERSION || manifest.target !== target || manifest.compatKey !== compatKey ||
-        !SHA_RE.test(manifest.contentSha256 || "") || !Array.isArray(manifest.chunks) || !manifest.chunks.length ||
-        !["zstd", "gzip"].includes(manifest.compression)) {
-      return { ok: false, outcome: "corrupt", reason: "Incompatible or malformed cache manifest", restoreElapsedMs: Math.round(performance.now() - started) };
-    }
-
-    let transferBytes = manifestReceipt.bytes;
-    const chunkFiles = [];
-    const sortedChunks = [...manifest.chunks].sort((a, b) => a.index - b.index);
-    for (let i = 0; i < sortedChunks.length; i += 1) {
-      const chunk = sortedChunks[i];
-      if (chunk.index !== i || !SHA_RE.test(chunk.sha256 || "") || typeof chunk.key !== "string") {
-        return { ok: false, outcome: "corrupt", reason: "Invalid chunk metadata", restoreElapsedMs: Math.round(performance.now() - started) };
+    for (let i = 0; i < candidates.length; i += 1) {
+      try {
+        const restored = await tryRestoreManifest({ root, store, target, compatKey, paths, candidate: candidates[i], tmp });
+        return {
+          ok: true,
+          outcome: i === 0 ? "exact" : "fallback",
+          ...restored,
+          skippedCorrupt: failures.length,
+          restoreElapsedMs: Math.round(performance.now() - started),
+        };
+      } catch (error) {
+        failures.push({ key: candidates[i].key, reason: error instanceof Error ? error.message : String(error) });
       }
-      const chunkFile = path.join(tmp, "chunk-" + String(i).padStart(4, "0") + ".bin");
-      const receipt = await store.get(chunk.key, chunkFile, chunk.sha256);
-      transferBytes += receipt.bytes;
-      chunkFiles.push(chunkFile);
     }
-
-    const archiveFile = path.join(tmp, manifest.compression === "zstd" ? "cache.tar.zst" : "cache.tar.gz");
-    await joinChunks(chunkFiles, archiveFile);
-    const verifyStart = performance.now();
-    const joined = await storageModule.digest(archiveFile);
-    if (joined.sha256 !== manifest.contentSha256 || joined.bytes !== manifest.archiveBytes) {
-      return { ok: false, outcome: "corrupt", reason: "Joined archive failed digest verification", restoreElapsedMs: Math.round(performance.now() - started), verifyElapsedMs: Math.round(performance.now() - verifyStart) };
-    }
-    extractArchive(root, archiveFile, manifest.compression, paths);
-    const verifyElapsedMs = Math.round(performance.now() - verifyStart);
     return {
-      ok: true,
-      outcome: "exact",
-      manifestKey: latest.key,
-      contentSha256: manifest.contentSha256,
-      compression: manifest.compression,
+      ok: false,
+      outcome: "corrupt",
+      reason: failures[0]?.reason || "No valid cache snapshot found",
+      failures,
       restoreElapsedMs: Math.round(performance.now() - started),
-      verifyElapsedMs,
-      archiveBytes: joined.bytes,
-      transferBytes,
-      chunks: sortedChunks.length,
     };
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
@@ -379,6 +443,7 @@ async function runCli(args = process.argv.slice(2), env = process.env) {
         paths,
         maxObjectBytes: snapshot.config.policy.maxObjectBytes,
         previousDigest: env.CI_PERSISTENT_CACHE_CONTENT_SHA256 || "",
+        skipIfRemoteExists: env.CI_PERSISTENT_CACHE_SKIP_ON_HIT === "true" && env.CI_NATIVE_CACHE_HIT === "true",
       });
     }, env);
     return emit(result, env);
@@ -403,6 +468,7 @@ async function emit(result, env) {
 module.exports = {
   SCHEMA_VERSION,
   assertSafeCachePath,
+  buildCompatKey,
   cachePrefix,
   chunkSizeFor,
   validateTarEntry,
@@ -411,6 +477,7 @@ module.exports = {
   extractArchive,
   splitFile,
   joinChunks,
+  listManifests,
   saveCache,
   restoreCache,
   runCli,

@@ -11,12 +11,15 @@ const pc = require("./persistent-cache.cjs");
 
 function memoryTransport(maxObjectBytes = 64 * 1024) {
   const objects = new Map();
+  let seq = 0;
   return {
     objects,
     store: storage({
       async put(file, k) {
         const data = await fs.readFile(file);
-        objects.set(k, { data, modified: new Date().toISOString() });
+        seq += 1;
+        const ts = new Date(Date.UTC(2027, 0, 1, 0, 0, seq)).toISOString();
+        objects.set(k, { data, modified: ts });
       },
       async get(k, dest) {
         const entry = objects.get(k);
@@ -41,77 +44,99 @@ function memoryTransport(maxObjectBytes = 64 * 1024) {
   };
 }
 
-test("persistent cache saves, chunks, skips unchanged, restores, and rejects corrupt chunks", async t => {
+test("persistent cache preserves real mtimes, uses single object when small, skips on hit, and falls back when newest snapshot is corrupt", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "pc-test-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const cacheDir = path.join(root, "build/temp/cargo");
   await fs.mkdir(cacheDir, { recursive: true });
-  await fs.writeFile(path.join(cacheDir, "dep.rlib"), Buffer.alloc(9000, 0x42));
-  await fs.writeFile(path.join(cacheDir, "meta.rmeta"), Buffer.from("metadata-payload"));
+  const depFile = path.join(cacheDir, "dep.rlib");
+  await fs.writeFile(depFile, require("node:crypto").randomBytes(4096));
+  const expectedMtime = new Date("2026-11-15T12:34:56.000Z");
+  await fs.utimes(depFile, expectedMtime, expectedMtime);
+  await fs.writeFile(path.join(cacheDir, "meta.rmeta"), Buffer.from("snapshot-1"));
 
   const { store, objects } = memoryTransport(64 * 1024);
   const paths = ["build/temp/cargo"];
-
-  // Save with default chunk size when archive fits within maxObjectBytes -> single immutable object.
-  const single = await pc.saveCache({
-    root, store, target: "linux-x64", compatKey: "single1", paths,
-    maxObjectBytes: 64 * 1024, compression: "gzip",
+  const compatKey = pc.buildCompatKey({
+    runnerEnvironment: "github-hosted",
+    runnerImage: "20261129.29.1",
+    architecture: "x86_64",
+    buildProfile: "release",
+    cacheKey: "abc123",
   });
-  assert.equal(single.ok, true);
-  assert.equal(single.outcome, "saved");
-  assert.equal(single.chunks, 1);
 
-  // Save with tiny chunk size to exercise multi-chunk upload/join.
+  // Fits in maxObjectBytes -> single immutable object.
   const first = await pc.saveCache({
-    root, store, target: "linux-x64", compatKey: "abc123", paths,
-    maxObjectBytes: 64 * 1024, chunkBytes: 256, compression: "gzip",
+    root, store, target: "linux-x64", compatKey, paths,
+    maxObjectBytes: 64 * 1024, compression: "gzip",
   });
   assert.equal(first.ok, true);
   assert.equal(first.outcome, "saved");
-  assert.ok(first.chunks >= 1);
-  assert.ok(first.contentSha256);
-  const countAfterFirst = objects.size;
+  assert.equal(first.chunks, 1);
 
-  // Saving unchanged data again skips upload completely.
+  // Skip compression & upload on GitHub cache hit when remote snapshot exists.
+  const skipped = await pc.saveCache({
+    root, store, target: "linux-x64", compatKey, paths,
+    maxObjectBytes: 64 * 1024, compression: "gzip",
+    skipIfRemoteExists: true,
+  });
+  assert.equal(skipped.outcome, "skipped-remote-exists");
+  assert.equal(skipped.compressElapsedMs, 0);
+  assert.equal(skipped.transferBytes, 0);
+
+  // Save a second newer snapshot (multi-chunk) and corrupt one of its chunks.
+  await fs.writeFile(path.join(cacheDir, "meta.rmeta"), Buffer.from("snapshot-2"));
   const second = await pc.saveCache({
-    root, store, target: "linux-x64", compatKey: "abc123", paths,
-    maxObjectBytes: 64 * 1024, chunkBytes: 256, compression: "gzip",
-    previousDigest: first.contentSha256,
-  });
-  assert.equal(second.outcome, "unchanged");
-  assert.equal(second.transferBytes, 0);
-  assert.equal(objects.size, countAfterFirst);
-
-  // Also skips when previousDigest is omitted but remote already has that manifest.
-  const third = await pc.saveCache({
-    root, store, target: "linux-x64", compatKey: "abc123", paths,
+    root, store, target: "linux-x64", compatKey, paths,
     maxObjectBytes: 64 * 1024, chunkBytes: 256, compression: "gzip",
   });
-  assert.equal(third.outcome, "unchanged");
-  assert.equal(third.transferBytes, 0);
-
-  // Restore into a clean directory.
-  await fs.rm(cacheDir, { recursive: true, force: true });
-  const restored = await pc.restoreCache({ root, store, target: "linux-x64", compatKey: "abc123", paths });
-  assert.equal(restored.ok, true);
-  assert.equal(restored.outcome, "exact");
-  assert.equal(restored.contentSha256, first.contentSha256);
-  assert.equal(fss.readFileSync(path.join(cacheDir, "meta.rmeta"), "utf8"), "metadata-payload");
-  assert.equal(fss.statSync(path.join(cacheDir, "dep.rlib")).size, 9000);
-
-  // Miss on unknown compatKey.
-  const miss = await pc.restoreCache({ root, store, target: "linux-x64", compatKey: "missing-key", paths });
-  assert.equal(miss.ok, true);
-  assert.equal(miss.outcome, "miss");
-
-  // Corrupt chunk fails integrity check without breaking caller.
+  assert.equal(second.outcome, "saved");
+  assert.ok(second.chunks > 1);
   for (const [k, v] of objects) {
-    if (k.includes("/abc123/") && k.endsWith(".bin")) {
-      v.data = Buffer.from("corrupted");
+    if (k.includes("/" + second.contentSha256 + "/") && k.endsWith(".bin")) {
+      v.data = Buffer.from("corrupted-chunk");
       break;
     }
   }
-  await assert.rejects(() => pc.restoreCache({ root, store, target: "linux-x64", compatKey: "abc123", paths }), /integrity/);
+
+  // Restore should skip the corrupt newest snapshot and fall back to snapshot-1, preserving real mtime.
+  await fs.rm(cacheDir, { recursive: true, force: true });
+  const restored = await pc.restoreCache({ root, store, target: "linux-x64", compatKey, paths });
+  assert.equal(restored.ok, true);
+  assert.equal(restored.outcome, "fallback");
+  assert.equal(restored.skippedCorrupt, 1);
+  assert.equal(fss.readFileSync(path.join(cacheDir, "meta.rmeta"), "utf8"), "snapshot-1");
+  const actualMtimeMs = fss.statSync(depFile).mtimeMs;
+  assert.ok(Math.abs(actualMtimeMs - expectedMtime.getTime()) < 2000, "mtime was not preserved: " + actualMtimeMs);
+
+  // If ALL snapshots are corrupt, returns ok:false / outcome:'corrupt' without partial files.
+  for (const [k, v] of objects) {
+    if (k.includes("/" + first.contentSha256 + "/") && k.endsWith(".bin")) {
+      v.data = Buffer.from("corrupted-first");
+      break;
+    }
+  }
+  await fs.writeFile(path.join(cacheDir, "sentinel.txt"), "existing-good");
+  const allCorrupt = await pc.restoreCache({ root, store, target: "linux-x64", compatKey, paths });
+  assert.equal(allCorrupt.ok, false);
+  assert.equal(allCorrupt.outcome, "corrupt");
+  assert.equal(fss.readFileSync(path.join(cacheDir, "sentinel.txt"), "utf8"), "existing-good");
+});
+
+test("buildCompatKey changes when runner environment, image, arch, profile, or cacheKey changes", () => {
+  const base = {
+    runnerEnvironment: "github-hosted",
+    runnerImage: "20261129.29.1",
+    architecture: "x86_64",
+    buildProfile: "release",
+    cacheKey: "abc123",
+  };
+  const h = pc.buildCompatKey(base);
+  assert.notEqual(h, pc.buildCompatKey({ ...base, runnerEnvironment: "self-hosted" }));
+  assert.notEqual(h, pc.buildCompatKey({ ...base, runnerImage: "20270101.1.0" }));
+  assert.notEqual(h, pc.buildCompatKey({ ...base, architecture: "aarch64" }));
+  assert.notEqual(h, pc.buildCompatKey({ ...base, buildProfile: "debug" }));
+  assert.notEqual(h, pc.buildCompatKey({ ...base, cacheKey: "def456" }));
 });
 
 test("archive entry validator rejects traversal, absolute paths, and symlinks", () => {
@@ -123,10 +148,11 @@ test("archive entry validator rejects traversal, absolute paths, and symlinks", 
   pc.validateTarEntry("drwxr-xr-x 0/0 0 2026-01-01 00:00 build/temp/cargo/", ["build/temp/cargo"]);
 });
 
-test("assertSafeCachePath rejects unsafe paths", () => {
+test("assertSafeCachePath reuses native/cache.cjs allowlist", () => {
   assert.throws(() => pc.assertSafeCachePath("/tmp/x"));
   assert.throws(() => pc.assertSafeCachePath("build/temp/../secret"));
   assert.throws(() => pc.assertSafeCachePath("source/main.rs"));
+  assert.throws(() => pc.assertSafeCachePath("~/.cargo/credentials.toml"));
   assert.equal(pc.assertSafeCachePath("build/temp/cargo"), "build/temp/cargo");
   assert.equal(pc.assertSafeCachePath("~/.cargo/registry/cache"), "~/.cargo/registry/cache");
 });
