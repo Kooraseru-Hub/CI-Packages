@@ -143,6 +143,37 @@ test("buildCompatKey changes when runner environment, image, arch, profile, or c
   assert.notEqual(h, pc.buildCompatKey({ ...base, cacheKey: "def456" }));
 });
 
+test("archive creation dereferences hardlinks and preserves executable mode", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "pc-hardlink-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const depsDir = path.join(root, "build/temp/cargo/release/deps");
+  const outDir = path.join(root, "build/temp/cargo/release");
+  await fs.mkdir(depsDir, { recursive: true });
+  const original = path.join(depsDir, "libdemo-abc123.rlib");
+  const hardlink = path.join(outDir, "libdemo.rlib");
+  const script = path.join(depsDir, "build-script-build");
+  await fs.writeFile(original, "compiled-rlib-bytes");
+  await fs.link(original, hardlink);
+  await fs.writeFile(script, "#!/bin/sh\necho ok\n", { mode: 0o755 });
+
+  const archive = path.join(root, "cache.tar.gz");
+  const created = pc.createArchive(root, ["build/temp/cargo"], archive, "gzip");
+  assert.equal(created.created, true);
+
+  // Validator rejects raw hardlinks but accepts the archive created with --hard-dereference.
+  assert.throws(
+    () => pc.validateTarEntry("hrw-r--r-- 0/0 0 2026-01-01 00:00 build/temp/cargo/release/libdemo.rlib link to build/temp/cargo/release/deps/libdemo-abc123.rlib", ["build/temp/cargo"]),
+    /non-regular/
+  );
+  pc.validateArchive(archive, "gzip", ["build/temp/cargo"]);
+
+  await fs.rm(path.join(root, "build"), { recursive: true, force: true });
+  pc.extractArchive(root, archive, "gzip", ["build/temp/cargo"]);
+  assert.equal(fss.readFileSync(original, "utf8"), "compiled-rlib-bytes");
+  assert.equal(fss.readFileSync(hardlink, "utf8"), "compiled-rlib-bytes");
+  assert.equal((fss.statSync(script).mode & 0o100) !== 0, true, "executable bit lost after extract");
+});
+
 test("archive entry validator rejects traversal, absolute paths, and symlinks", () => {
   assert.throws(() => pc.validateTarEntry("lrwxrwxrwx 0/0 0 2026-01-01 00:00 build/temp/cargo/link -> /etc/passwd", ["build/temp/cargo"]), /non-regular/);
   assert.throws(() => pc.validateTarEntry("-rw-r--r-- 0/0 10 2026-01-01 00:00 /etc/passwd", ["build/temp/cargo"]), /Unsafe/);

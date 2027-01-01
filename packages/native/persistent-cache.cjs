@@ -108,7 +108,7 @@ function createArchive(root, declaredPaths, outputFile, compression) {
     if (fss.existsSync(full)) existing.push(rel);
   }
   if (!existing.length) return { created: false, paths: [], bytes: 0 };
-  const tarArgs = ["-cf", "-", "--numeric-owner", "--sort=name"];
+  const tarArgs = ["-cf", "-", "--hard-dereference", "--numeric-owner", "--sort=name"];
   for (const rel of existing) {
     if (rel.startsWith("~/")) {
       const base = path.join(os.homedir(), ".cargo");
